@@ -477,6 +477,16 @@ textarea {
 dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12px; }
 #pv-img { display: block; max-width: 100%; max-height: calc(100vh - 160px); margin: 0 auto; border-radius: 6px; }
 
+/* ---- プライバシーポリシー・利用規約 ---- */
+
+.doc { line-height: 1.75; }
+.doc h1 { flex: none; margin-bottom: 8px; }
+.doc h2 { font-size: 1.05rem; margin: 28px 0 8px; }
+.doc a { color: var(--c-blue); }
+.doc code { font-size: 0.85em; }
+.site-links { text-align: center; font-size: 0.8rem; margin: 24px 0 8px; }
+.site-links a { color: var(--muted); }
+
 /* ---- 設定: Google ---- */
 
 .google-account { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; overflow-wrap: anywhere; }

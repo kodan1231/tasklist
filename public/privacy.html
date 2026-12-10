@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>プライバシーポリシー - 2人の予定</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <main class="doc">
+    <h1>プライバシーポリシー</h1>
+    <p class="note">最終更新日: 2026年12月10日</p>
+
+    <p>「2人の予定」（以下「本アプリ」）は、家族やパートナーなど少人数で予定とタスクを共有するための個人用アプリです。本アプリが扱う情報と、その使い方を説明します。</p>
+
+    <h2>1. 本アプリが保存する情報</h2>
+    <ul>
+      <li>メンバーの情報: ユーザー名、表示名、色、PIN（ハッシュ化した値のみ。PIN そのものは保存しません）</li>
+      <li>タスク、タグ、担当者、完了状況</li>
+      <li>ログイン状態を保つためのセッション情報（Cookie）</li>
+      <li>Google 連携を行った場合: Google アカウントのメールアドレス、選んだカレンダーの ID と名前、Google API を使うための認証情報（リフレッシュトークン）</li>
+      <li>写真を登録した場合: 写真が紐づく予定または日付、登録したメンバー、Google ドライブ上のファイル ID</li>
+    </ul>
+    <p>これらは本アプリを動かしている Cloudflare のサーバー（Cloudflare Workers / Durable Objects）に保存されます。</p>
+
+    <h2>2. Google のユーザーデータの扱い</h2>
+    <p>本アプリは、メンバーのうち 1 人が接続した Google アカウントについて、次の権限を使います。</p>
+    <ul>
+      <li>Google カレンダー（<code>calendar.events</code>、<code>calendar.readonly</code>）: 共有するカレンダーの一覧の取得と、予定の表示・追加・変更・削除のため</li>
+      <li>Google ドライブ（<code>drive.file</code>）: 本アプリで登録した写真の保存・表示・削除のため。本アプリが作成したファイルにのみアクセスし、ドライブ内のほかのファイルにはアクセスしません</li>
+    </ul>
+    <p>予定の内容と写真の画像そのものは本アプリには保存せず、表示のたびに Google から取得して、ログインしているメンバーにだけ表示します。</p>
+    <p>本アプリによる Google API から受け取った情報の使用および他のアプリへの転送は、<a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API サービスのユーザーデータに関するポリシー</a>（限定使用の要件を含む）に従います。Google のユーザーデータを広告に使ったり、第三者に販売・提供したり、AI モデルの学習に使ったりすることはありません。</p>
+
+    <h2>3. 第三者への提供</h2>
+    <p>法令に基づく場合を除き、本アプリが保存する情報を第三者に提供することはありません。広告やアクセス解析のツールは使っていません。</p>
+
+    <h2>4. 情報の削除</h2>
+    <ul>
+      <li>メンバー、タスク、タグ、写真は、アプリの画面からいつでも削除できます。</li>
+      <li>「設定」の「接続を解除」で、Google との接続を解除し、保存している認証情報を削除できます。Google アカウントの<a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">サードパーティ アクセスの管理</a>からも、本アプリのアクセスを取り消せます。</li>
+      <li>削除した写真は、接続した Google アカウントのドライブのゴミ箱に移動します。</li>
+    </ul>
+
+    <h2>5. お問い合わせ</h2>
+    <p>本アプリに関するお問い合わせは、Google の同意画面に表示されるサポート用メールアドレスまでご連絡ください。</p>
+
+    <p><a href="/">アプリに戻る</a> ・ <a href="/terms">利用規約</a></p>
+  </main>
+</body>
+</html>
