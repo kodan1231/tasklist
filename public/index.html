@@ -198,6 +198,26 @@
     </form>
   </dialog>
 
+  <dialog id="birthday-dialog" class="birthday-dialog">
+    <form method="dialog" class="dialog-head">
+      <h2 id="birthday-dialog-title">誕生日</h2>
+      <button aria-label="閉じる">×</button>
+    </form>
+    <form id="birthday-form" class="event-form">
+      <input id="bd-name" type="text" placeholder="名前（例: 母）" maxlength="50" required autocomplete="off">
+      <div class="reels">
+        <div id="bd-year"></div>
+        <div id="bd-month"></div>
+        <div id="bd-day"></div>
+      </div>
+      <p id="bd-error" class="error" role="alert"></p>
+      <div class="event-actions">
+        <button id="bd-delete" type="button" class="danger">削除</button>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="settings">
     <form method="dialog" class="dialog-head">
       <h2>設定</h2>
@@ -219,6 +239,13 @@
         <button type="submit">追加</button>
       </form>
       <p class="note">追加した人には、ユーザー名と最初の PIN を伝えてください。ログイン後に自分で PIN を変更できます。</p>
+    </section>
+
+    <section>
+      <h3>誕生日</h3>
+      <ul id="birthday-list" class="settings-list birthday-list"></ul>
+      <button id="add-birthday" type="button">＋ 誕生日を追加</button>
+      <p class="note">毎年その日にカレンダーへ 🎂 で表示します。チェックを外した人の誕生日はカレンダーに出ません。名前か日付をタップすると編集できます。</p>
     </section>
 
     <section>

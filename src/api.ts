@@ -1,5 +1,5 @@
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
-import { ALL, type EventInput, HttpError, TAG_COLORS, type TaskPatch } from "./model";
+import { ALL, type BirthdayInput, type EventInput, HttpError, TAG_COLORS, type TaskPatch } from "./model";
 import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "./photos";
 import type { TaskStore } from "./store";
 
@@ -103,6 +103,37 @@ function parseMembers(v: unknown): string[] {
   const members = [...new Set((v as string[]).map((s) => s.toLowerCase()))];
   if (members.length === 0) throw bad("誰の予定かを 1 人以上選んでください");
   return members;
+}
+
+// 誕生日の入力。partial なら送られてきた項目だけを確かめる
+function parseBirthday(b: Record<string, unknown>, partial: boolean): Partial<BirthdayInput> {
+  const out: Partial<BirthdayInput> = {};
+  const has = (k: string) => !partial || k in b;
+  if (has("name")) out.name = parseText(b.name, "名前", 50);
+  if (has("month") || has("day")) {
+    const month = b.month;
+    const day = b.day;
+    if (!Number.isInteger(month) || !Number.isInteger(day)) throw bad("誕生日の月と日を選んでください");
+    // 2/29 も登録できるよう、うるう年で日付を確かめる
+    const d = new Date(Date.UTC(2000, (month as number) - 1, day as number));
+    if (d.getUTCMonth() !== (month as number) - 1 || d.getUTCDate() !== day) throw bad("誕生日の日付が正しくありません");
+    out.month = month as number;
+    out.day = day as number;
+  }
+  if (has("year")) {
+    const y = b.year ?? null;
+    const thisYear = new Date().getUTCFullYear();
+    if (y !== null && (!Number.isInteger(y) || (y as number) < 1900 || (y as number) > thisYear)) {
+      throw bad(`生まれた年は 1900〜${thisYear} の数字にしてください`);
+    }
+    out.year = y as number | null;
+  }
+  if (has("visible")) {
+    if (b.visible === undefined && !partial) out.visible = true;
+    else if (typeof b.visible !== "boolean") throw bad("visible は true / false です");
+    else out.visible = b.visible;
+  }
+  return out;
 }
 
 function parseTagIds(v: unknown): string[] {
@@ -222,6 +253,7 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
           members: store.members(),
           tags: store.tags(),
           tasks: store.tasks(),
+          birthdays: store.birthdays.list(),
           google: store.google.status(),
         });
       }
@@ -371,6 +403,19 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       }
       if (id !== undefined && method === "DELETE") {
         store.removeMember(id.toLowerCase(), me.username);
+        return noContent();
+      }
+      break;
+
+    case "birthdays":
+      if (id === undefined && method === "POST") {
+        return json(store.birthdays.add(parseBirthday(await readBody(req), false) as BirthdayInput), 201);
+      }
+      if (id !== undefined && method === "PATCH") {
+        return json(store.birthdays.update(id, parseBirthday(await readBody(req), true)));
+      }
+      if (id !== undefined && method === "DELETE") {
+        store.birthdays.remove(id);
         return noContent();
       }
       break;

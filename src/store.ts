@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { handleApi } from "./api";
 import { SESSION_TTL_MS, hashPin, randomHex, safeEqual, sha256Hex } from "./auth";
 import type { Env } from "./env";
+import { BirthdayStore } from "./birthdays";
 import { GoogleCalendar } from "./google";
 import { PhotoStore } from "./photos";
 import { ALL, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
@@ -17,7 +18,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 const MAX_PIN_FAILURES = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
@@ -26,6 +27,7 @@ export class TaskStore extends DurableObject<Env> {
   private sql: SqlStorage;
   readonly google: GoogleCalendar;
   readonly photos: PhotoStore;
+  readonly birthdays: BirthdayStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -33,6 +35,7 @@ export class TaskStore extends DurableObject<Env> {
     ctx.storage.transactionSync(() => this.migrate());
     this.google = new GoogleCalendar(this.sql, env);
     this.photos = new PhotoStore(this.sql, this.google);
+    this.birthdays = new BirthdayStore(this.sql);
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -122,6 +125,10 @@ export class TaskStore extends DurableObject<Env> {
       // v4: 写真（Google ドライブに保存）を追加
       GoogleCalendar.migratePhotos(this.sql);
       PhotoStore.migrate(this.sql);
+    }
+    if (version < 5) {
+      // v5: 誕生日を追加
+      BirthdayStore.migrate(this.sql);
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",

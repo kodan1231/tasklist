@@ -8,7 +8,7 @@ const COLORS = [
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
-let state = { me: null, members: [], tags: [], tasks: [], google: { configured: false, connected: false } };
+let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], google: { configured: false, connected: false } };
 let view = localStorage.getItem("view") === "tasks" ? "tasks" : "calendar";
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
@@ -465,13 +465,44 @@ function taskVisibleOnCalendar(task) {
   return calFilter === "all" || task.assignee === calFilter || task.assignee === ALL;
 }
 
-// 日付 → その日の予定・タスク
+// ---- 誕生日 ----
+
+const isLeap = (y) => y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+
+// その年の誕生日の日付（2/29 生まれは、うるう年でない年は 2/28）
+function birthdayIn(b, year) {
+  const day = b.month === 2 && b.day === 29 && !isLeap(year) ? 28 : b.day;
+  return `${year}-${String(b.month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+// 期間内にある、表示する誕生日 [{ birthday, date }]
+function birthdaysBetween(start, end) {
+  const list = [];
+  for (const b of state.birthdays.filter((b) => b.visible)) {
+    for (let y = Number(start.slice(0, 4)); y <= Number(end.slice(0, 4)); y++) {
+      const date = birthdayIn(b, y);
+      if (date >= start && date <= end) list.push({ birthday: b, date });
+    }
+  }
+  return list;
+}
+
+// その日に何歳になるか（生まれた年がわからなければ null）
+const ageOn = (b, date) => (b.year ? Number(date.slice(0, 4)) - b.year : null);
+
+function birthdayLabel(b, date) {
+  const age = ageOn(b, date);
+  return `${b.name}の誕生日${age !== null && age >= 0 ? `（${age}歳）` : ""}`;
+}
+
+// 日付 → その日の予定・タスク・誕生日
 function itemsByDay(start, end) {
   const map = new Map();
   const push = (day, item) => {
-    if (!map.has(day)) map.set(day, { events: [], tasks: [] });
+    if (!map.has(day)) map.set(day, { events: [], tasks: [], birthdays: [] });
     map.get(day)[item.kind].push(item.value);
   };
+  for (const { birthday, date } of birthdaysBetween(start, end)) push(date, { kind: "birthdays", value: birthday });
   for (const ev of events.filter(eventVisible)) {
     const [s, e] = eventSpan(ev);
     for (let d = s < start ? start : s; d <= e && d <= end; d = addDays(d, 1)) push(d, { kind: "events", value: ev });
@@ -526,7 +557,7 @@ function renderCalendar() {
 
     // 日付のマス（タップで日を選ぶ）
     for (const day of days) {
-      const items = byDay.get(day) ?? { events: [], tasks: [] };
+      const items = byDay.get(day) ?? { events: [], tasks: [], birthdays: [] };
       const photoCount = photoCountOnDay(items.events);
       const cell = el("button", {
         type: "button",
@@ -543,7 +574,7 @@ function renderCalendar() {
       ));
       cell.setAttribute(
         "aria-label",
-        `${formatDay(day)} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
+        `${formatDay(day)}${items.birthdays.map((b) => ` ${birthdayLabel(b, day)}`).join("")} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
       );
       // もう一度同じ日をタップしたらパネルを閉じる
       cell.addEventListener("click", () => (day === selectedDay && sheetOpen ? closeSheet() : selectDay(day)));
@@ -590,9 +621,12 @@ function renderWeekItems(days, MAX_LANES) {
   for (const task of state.tasks.filter(taskVisibleOnCalendar)) {
     if (task.due >= first && task.due <= last) segments.push({ kind: "task", task, from: col(task.due), to: col(task.due), multi: false });
   }
+  for (const { birthday, date } of birthdaysBetween(first, last)) {
+    segments.push({ kind: "birthday", birthday, date, from: col(date), to: col(date), multi: false });
+  }
 
-  // 長い予定ほど上の段に。同じ日の中は終日 → 時刻順 → タスク
-  const order = (x) => (x.kind === "task" ? 2 : x.ev.allDay ? 0 : 1);
+  // 長い予定ほど上の段に。同じ日の中は誕生日 → 終日 → 時刻順 → タスク
+  const order = (x) => (x.kind === "birthday" ? -1 : x.kind === "task" ? 2 : x.ev.allDay ? 0 : 1);
   segments.sort((a, b) =>
     Number(b.multi) - Number(a.multi) || a.from - b.from || (b.to - b.from) - (a.to - a.from) ||
     order(a) - order(b) || (a.ev?.start ?? "").localeCompare(b.ev?.start ?? ""));
@@ -617,6 +651,13 @@ function renderWeekItems(days, MAX_LANES) {
     box.append(node);
   };
   const itemNode = (seg, contLeft, contRight) => {
+    if (seg.kind === "birthday") {
+      return el("span", {
+        className: "cal-item birthday",
+        textContent: `🎂${seg.birthday.name}`,
+        title: birthdayLabel(seg.birthday, seg.date),
+      });
+    }
     if (seg.kind === "task") {
       const done = isDoneFor(seg.task, state.me);
       return el("span", { className: `cal-item task${done ? " done" : ""}`, textContent: seg.task.title });
@@ -703,7 +744,7 @@ addEventListener("resize", () => {
   resizeTimer = setTimeout(() => state.me && view === "calendar" && renderCalendar(), 150);
 });
 
-function renderDayPanel(items = { events: [], tasks: [] }) {
+function renderDayPanel(items = { events: [], tasks: [], birthdays: [] }) {
   $("#day-title").textContent = formatDay(selectedDay);
   const add = $("#add-event");
   add.disabled = !state.google.connected;
@@ -711,6 +752,13 @@ function renderDayPanel(items = { events: [], tasks: [] }) {
 
   const list = $("#day-items");
   list.replaceChildren(
+    ...items.birthdays.map((b) =>
+      el("li", { className: "day-birthday" },
+        el("span", { className: "birthday-icon", textContent: "🎂" }),
+        el("span", { className: "time", textContent: "誕生日" }),
+        el("span", { className: "title", textContent: birthdayLabel(b, selectedDay) }),
+      ),
+    ),
     ...items.events.map((ev) => {
       const count = photosForEvent(ev.id).length;
       const li = el("li", { className: "day-event", tabIndex: 0 },
@@ -734,7 +782,6 @@ function renderDayPanel(items = { events: [], tasks: [] }) {
     ),
   );
   if (list.children.length === 0) list.append(el("li", { className: "note", textContent: "予定・タスクはありません" }));
-
 }
 
 $("#cal-prev").addEventListener("click", () => { setSheet(false, false); showMonth(shiftMonth(month, -1)); });
@@ -1436,7 +1483,129 @@ function renderSettings() {
   if (state.tags.length === 0) {
     $("#tag-list").append(el("li", { className: "note", textContent: "タグはまだありません" }));
   }
+  renderBirthdaySettings();
 }
+
+// ---- 誕生日の設定 ----
+
+// 「1960年12月10日」（生まれた年がわからなければ「12月10日」）
+const birthdayText = (b) => `${b.year ? `${b.year}年` : ""}${b.month}月${b.day}日`;
+
+function renderBirthdaySettings() {
+  $("#birthday-list").replaceChildren(
+    ...state.birthdays.map((b) => {
+      const visible = el("input", { type: "checkbox", className: "birthday-visible", checked: b.visible, title: "カレンダーに表示" });
+      visible.setAttribute("aria-label", `${b.name}の誕生日をカレンダーに表示`);
+      visible.addEventListener("change", () => mutate(`/birthdays/${b.id}`, "PATCH", { visible: visible.checked }));
+      const open = el("button", { type: "button", className: "birthday-open", title: "タップして編集" },
+        el("span", { className: "birthday-name", textContent: b.name }),
+        el("span", { className: "birthday-when", textContent: birthdayText(b) }));
+      open.addEventListener("click", () => openBirthdayDialog(b));
+      return el("li", { className: b.visible ? "" : "hidden-birthday" }, visible, open);
+    }),
+  );
+  if (state.birthdays.length === 0) {
+    $("#birthday-list").append(el("li", { className: "note", textContent: "誕生日はまだありません" }));
+  }
+}
+
+// 上下にスクロールして値を選ぶリール。items は [値, 表示] の配列
+function reel(container, items, label, onSettle) {
+  container.className = "reel";
+  container.tabIndex = 0;
+  container.setAttribute("aria-label", label);
+  const nodes = items.map(([, text], i) => {
+    const node = el("div", { className: "reel-item", textContent: text });
+    node.addEventListener("click", () => set(i, true));
+    return node;
+  });
+  container.replaceChildren(el("div", { className: "reel-pad" }), ...nodes, el("div", { className: "reel-pad" }));
+
+  const itemHeight = () => nodes[0].offsetHeight || 36;
+  const index = () => Math.max(0, Math.min(items.length - 1, Math.round(container.scrollTop / itemHeight())));
+  const mark = () => {
+    const i = index();
+    nodes.forEach((n, j) => n.classList.toggle("selected", i === j));
+  };
+  function set(i, smooth = false) {
+    container.scrollTo({ top: i * itemHeight(), behavior: smooth ? "smooth" : "instant" });
+    mark();
+  }
+  let timer = null;
+  container.addEventListener("scroll", () => {
+    mark();
+    clearTimeout(timer);
+    timer = setTimeout(onSettle, 120);
+  }, { passive: true });
+  container.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+    e.preventDefault();
+    set(Math.max(0, Math.min(items.length - 1, index() + (e.key === "ArrowDown" ? 1 : -1))), true);
+  });
+  return {
+    get value() { return items[index()][0]; },
+    set value(v) { set(Math.max(0, items.findIndex(([x]) => x === v))); },
+    clamp: (max) => { if (index() > max - 1) set(max - 1, true); },
+  };
+}
+
+// 生まれた年は 1900 年から今年まで（選ばなくてもよい）。「未選択」は今年のすぐ下に置く
+const THIS_YEAR = new Date().getFullYear();
+const daysInMonth = (year, month) => new Date(Date.UTC(year ?? 2000, month, 0)).getUTCDate();
+
+const bdYear = reel($("#bd-year"),
+  [...Array.from({ length: THIS_YEAR - 1899 }, (_, i) => [1900 + i, `${1900 + i}年`]), [null, "未選択"]],
+  "生まれた年", settleBirthday);
+const bdMonth = reel($("#bd-month"), Array.from({ length: 12 }, (_, i) => [i + 1, `${i + 1}月`]), "月", settleBirthday);
+const bdDay = reel($("#bd-day"), Array.from({ length: 31 }, (_, i) => [i + 1, `${i + 1}日`]), "日", settleBirthday);
+
+// 月の日数を超えた日は、その月の最後の日に戻す
+function settleBirthday() {
+  bdDay.clamp(daysInMonth(bdYear.value, bdMonth.value));
+}
+
+let editingBirthday = null;
+
+function openBirthdayDialog(b = null) {
+  editingBirthday = b;
+  $("#birthday-dialog-title").textContent = b ? "誕生日を編集" : "誕生日を追加";
+  $("#bd-name").value = b?.name ?? "";
+  $("#bd-delete").hidden = !b;
+  $("#bd-error").textContent = "";
+  $("#birthday-dialog").showModal();
+  // 表示されてから位置を合わせる（高さが決まってから）
+  bdYear.value = b?.year ?? null;
+  bdMonth.value = b?.month ?? 1;
+  bdDay.value = b?.day ?? 1;
+  if (!b) $("#bd-name").focus();
+}
+
+$("#add-birthday").addEventListener("click", () => openBirthdayDialog());
+
+$("#birthday-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  settleBirthday();
+  const body = { name: $("#bd-name").value, year: bdYear.value, month: bdMonth.value, day: bdDay.value };
+  if (body.day > daysInMonth(body.year, body.month)) body.day = daysInMonth(body.year, body.month);
+  try {
+    if (editingBirthday) {
+      await api(`/birthdays/${editingBirthday.id}`, { method: "PATCH", body: JSON.stringify(body) });
+    } else {
+      await api("/birthdays", { method: "POST", body: JSON.stringify({ ...body, visible: true }) });
+    }
+    $("#birthday-dialog").close();
+    await loadState();
+  } catch (err) {
+    $("#bd-error").textContent = err.message;
+  }
+});
+
+$("#bd-delete").addEventListener("click", async () => {
+  const b = editingBirthday;
+  if (!b || !confirm(`${b.name}の誕生日を削除しますか？`)) return;
+  $("#birthday-dialog").close();
+  await mutate(`/birthdays/${b.id}`, "DELETE");
+});
 
 $("#open-settings").addEventListener("click", () => {
   renderSettings();

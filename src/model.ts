@@ -41,8 +41,8 @@ export interface CalendarEvent {
 
 export interface Photo {
   id: string;
-  eventId: string | null; // 予定の写真なら Google の予定 ID、日付の写真なら null
-  day: string; // YYYY-MM-DD（予定の写真ならアップロード時点の予定の開始日）
+  eventId: string | null; // 写真を付けた Google の予定 ID（以前の「日付の写真」だけ null）
+  day: string; // YYYY-MM-DD（アップロード時点の予定の開始日）
   uploadedBy: string;
   createdAt: number;
   url: string; // アプリ経由で画像を取得する URL
@@ -59,6 +59,17 @@ export interface EventInput {
   note: string;
   members: string[]; // 1 人以上のメンバーのユーザー名
 }
+
+export interface Birthday {
+  id: string;
+  name: string;
+  month: number; // 1〜12
+  day: number; // 1〜31
+  year: number | null; // 生まれた年（わからなければ null）
+  visible: boolean; // カレンダーに表示するか
+}
+
+export type BirthdayInput = Omit<Birthday, "id">;
 
 export interface Tag {
   id: string;

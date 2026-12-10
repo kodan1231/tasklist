@@ -265,6 +265,64 @@ button.small { padding: 3px 8px; font-size: 0.75rem; }
 .add-form { display: flex; flex-wrap: wrap; gap: 6px; }
 .add-form input { flex: 1; min-width: 120px; }
 
+/* 誕生日：一覧は文字だけ。タップで編集ダイアログ */
+.birthday-list li { gap: 10px; padding: 0; }
+.birthday-list li.note { padding: 6px 0; }
+.birthday-list .birthday-visible { flex: none; width: 18px; height: 18px; margin: 0; }
+.birthday-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 10px 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--text);
+  text-align: left;
+}
+.birthday-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.birthday-when { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
+.hidden-birthday .birthday-open { opacity: 0.5; }
+#add-birthday { width: 100%; }
+
+/* 年・月・日のリール（上下にスクロールして選ぶ） */
+.reels { --reel-item: 36px; position: relative; display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 4px; }
+.reels::before {
+  content: "";
+  position: absolute;
+  inset: calc(var(--reel-item) * 2) 0 auto;
+  height: var(--reel-item);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  pointer-events: none;
+}
+.reel {
+  height: calc(var(--reel-item) * 5);
+  overflow-y: scroll;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 30%, #000 70%, transparent);
+  outline: none;
+}
+.reel::-webkit-scrollbar { display: none; }
+.reel-pad { height: calc(var(--reel-item) * 2); }
+.reel-item {
+  height: var(--reel-item);
+  line-height: var(--reel-item);
+  text-align: center;
+  scroll-snap-align: center;
+  color: var(--muted);
+  font-size: 1.05rem;
+  cursor: pointer;
+  user-select: none;
+}
+.reel-item.selected { color: var(--text); font-weight: 600; }
+.reel:focus-visible { box-shadow: inset 0 0 0 2px var(--c-blue); border-radius: 8px; }
+#bd-error:empty { display: none; }
+
 /* ---- ボタン共通 ---- */
 
 .primary, a.button.primary {
@@ -493,6 +551,8 @@ textarea {
 /* タスクは枠線だけ */
 .cal-item.task { --c: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--text); }
 .cal-item.task.done { text-decoration: line-through; opacity: 0.5; }
+/* 誕生日はピンクの淡い帯 */
+.cal-item.birthday { --c: var(--c-pink); font-weight: 600; }
 /* 前の週・次の週へ続く帯は、その側を角にして端までのばす */
 .cal-item.cont-left { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .cal-item.cont-right { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -572,6 +632,7 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .day-items .time { font-size: 0.75rem; color: var(--muted); min-width: 6.5em; }
 .day-items .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .day-task.done .title { text-decoration: line-through; color: var(--muted); }
+.day-items .birthday-icon { width: 10px; font-size: 0.8rem; line-height: 1; flex-shrink: 0; text-align: center; }
 
 /* ---- 予定ダイアログ ---- */
 
