@@ -3,9 +3,58 @@ export const ALL = "*";
 
 export const TAG_COLORS = ["gray", "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
 
+// 新しいメンバーに順に割り当てる色
+export const MEMBER_COLORS = ["blue", "pink", "green", "orange", "purple", "teal", "red", "yellow", "gray"];
+
+// 予定の日時を扱うタイムゾーン
+export const TIME_ZONE = "Asia/Tokyo";
+
 export interface Member {
   username: string;
   name: string;
+  color: string;
+}
+
+export interface GoogleStatus {
+  configured: boolean; // サーバーに OAuth クライアントが設定されているか
+  connected: boolean;
+  photos: boolean; // 写真用に Google ドライブへのアクセスが許可されているか
+  account: string | null;
+  calendarId: string | null;
+  calendarName: string | null;
+}
+
+export interface CalendarEvent {
+  id: string;
+  title: string;
+  allDay: boolean;
+  start: string; // 終日: YYYY-MM-DD / 時間指定: YYYY-MM-DDTHH:MM（TIME_ZONE）
+  end: string; // 終日: 最終日（その日を含む）/ 時間指定: 終了日時
+  location: string;
+  note: string;
+  member: string | null; // メンバーのユーザー名、ALL、または Google 側で作られた予定なら null
+  recurring: boolean; // 繰り返し予定の 1 回分か
+  url: string | null; // Google カレンダーで開く URL
+}
+
+export interface Photo {
+  id: string;
+  eventId: string | null; // 予定の写真なら Google の予定 ID、日付の写真なら null
+  day: string; // YYYY-MM-DD（予定の写真ならアップロード時点の予定の開始日）
+  uploadedBy: string;
+  createdAt: number;
+  url: string; // アプリ経由で画像を取得する URL
+  driveUrl: string; // Google ドライブで開く URL
+}
+
+export interface EventInput {
+  title: string;
+  allDay: boolean;
+  start: string;
+  end: string;
+  location: string;
+  note: string;
+  member: string;
 }
 
 export interface Tag {

@@ -2,8 +2,11 @@ import { DurableObject } from "cloudflare:workers";
 import { handleApi } from "./api";
 import { SESSION_TTL_MS, hashPin, randomHex, safeEqual, sha256Hex } from "./auth";
 import type { Env } from "./env";
-import { ALL, HttpError, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
+import { GoogleCalendar } from "./google";
+import { PhotoStore } from "./photos";
+import { ALL, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
 
+type MemberCols = { username: string; name: string; color: string };
 type TaskRow = { id: string; title: string; due: string | null; assignee: string; created_at: number };
 type MemberRow = {
   username: string;
@@ -14,18 +17,22 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 4;
 const MAX_PIN_FAILURES = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
 // 全データを 1 つの Durable Object（SQLite）に保存する
 export class TaskStore extends DurableObject<Env> {
   private sql: SqlStorage;
+  readonly google: GoogleCalendar;
+  readonly photos: PhotoStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     ctx.storage.transactionSync(() => this.migrate());
+    this.google = new GoogleCalendar(this.sql, env);
+    this.photos = new PhotoStore(this.sql, this.google);
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -102,6 +109,20 @@ export class TaskStore extends DurableObject<Env> {
         )
       `);
     }
+    if (version < 3) {
+      // v3: メンバーの色と Google カレンダー連携を追加
+      this.sql.exec("ALTER TABLE members ADD COLUMN color TEXT NOT NULL DEFAULT 'gray'");
+      const existing = this.sql.exec<{ username: string }>("SELECT username FROM members ORDER BY created_at").toArray();
+      existing.forEach(({ username }, i) => {
+        this.sql.exec("UPDATE members SET color = ? WHERE username = ?", MEMBER_COLORS[i % MEMBER_COLORS.length], username);
+      });
+      GoogleCalendar.migrate(this.sql);
+    }
+    if (version < 4) {
+      // v4: 写真（Google ドライブに保存）を追加
+      GoogleCalendar.migratePhotos(this.sql);
+      PhotoStore.migrate(this.sql);
+    }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
       String(SCHEMA_VERSION),
@@ -140,8 +161,8 @@ export class TaskStore extends DurableObject<Env> {
     const { salt, hash } = await this.pinFields(pin);
     if (this.hasMembers()) throw new HttpError(409, "初期設定はすでに完了しています");
     this.sql.exec(
-      "INSERT INTO members (username, name, pin_hash, pin_salt, created_at) VALUES (?, ?, ?, ?, ?)",
-      username, name, hash, salt, Date.now(),
+      "INSERT INTO members (username, name, color, pin_hash, pin_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      username, name, MEMBER_COLORS[0], hash, salt, Date.now(),
     );
     this.sql.exec("INSERT INTO completions (task_id, member) SELECT task_id, ? FROM legacy_done", username);
     this.sql.exec("DELETE FROM legacy_done");
@@ -181,8 +202,8 @@ export class TaskStore extends DurableObject<Env> {
     const tokenHash = await sha256Hex(token);
     return (
       this.sql
-        .exec<{ username: string; name: string }>(
-          `SELECT m.username, m.name FROM sessions s JOIN members m ON m.username = s.username
+        .exec<MemberCols>(
+          `SELECT m.username, m.name, m.color FROM sessions s JOIN members m ON m.username = s.username
            WHERE s.token_hash = ? AND s.expires_at > ?`,
           tokenHash, Date.now(),
         )
@@ -214,9 +235,9 @@ export class TaskStore extends DurableObject<Env> {
 
   members(): Member[] {
     return this.sql
-      .exec<{ username: string; name: string }>("SELECT username, name FROM members ORDER BY created_at")
+      .exec<MemberCols>("SELECT username, name, color FROM members ORDER BY created_at")
       .toArray()
-      .map(({ username, name }) => ({ username, name }));
+      .map(({ username, name, color }) => ({ username, name, color }));
   }
 
   member(username: string): Member | null {
@@ -228,18 +249,21 @@ export class TaskStore extends DurableObject<Env> {
     if (this.member(username)) throw new HttpError(409, `ユーザー名「${username}」はすでに使われています`);
     // 完了済みの「全員」タスクが、新メンバーの追加で未完了に戻らないようにする
     const doneShared = this.tasks().filter((t) => t.assignee === ALL && t.done);
+    // まだ誰も使っていない色を割り当てる
+    const used = new Set(this.members().map((m) => m.color));
+    const color = MEMBER_COLORS.find((c) => !used.has(c)) ?? MEMBER_COLORS[used.size % MEMBER_COLORS.length];
     this.sql.exec(
-      "INSERT INTO members (username, name, pin_hash, pin_salt, created_at) VALUES (?, ?, ?, ?, ?)",
-      username, name, hash, salt, Date.now(),
+      "INSERT INTO members (username, name, color, pin_hash, pin_salt, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      username, name, color, hash, salt, Date.now(),
     );
     for (const t of doneShared) {
       this.sql.exec("INSERT OR IGNORE INTO completions (task_id, member) VALUES (?, ?)", t.id, username);
     }
-    return { username, name };
+    return { username, name, color };
   }
 
-  // 他のメンバーの表示名変更・PIN 再設定（PIN を忘れたとき用）
-  async updateMember(username: string, patch: { name?: string; pin?: string }): Promise<Member> {
+  // 表示名・色の変更、他のメンバーの PIN 再設定（PIN を忘れたとき用）
+  async updateMember(username: string, patch: { name?: string; color?: string; pin?: string }): Promise<Member> {
     const cur = this.member(username);
     if (!cur) throw new HttpError(404, "メンバーが見つかりません");
     if (patch.pin !== undefined) {
@@ -249,7 +273,10 @@ export class TaskStore extends DurableObject<Env> {
     if (patch.name !== undefined) {
       this.sql.exec("UPDATE members SET name = ? WHERE username = ?", patch.name, username);
     }
-    return { username, name: patch.name ?? cur.name };
+    if (patch.color !== undefined) {
+      this.sql.exec("UPDATE members SET color = ? WHERE username = ?", patch.color, username);
+    }
+    return { username, name: patch.name ?? cur.name, color: patch.color ?? cur.color };
   }
 
   // 削除したメンバーの担当タスクは「全員」に付け替える（完了済みのものは完了のまま）

@@ -6,7 +6,10 @@ const COLORS = [
   ["teal", "青緑"], ["blue", "青"], ["purple", "紫"], ["pink", "ピンク"],
 ];
 
-let state = { me: null, members: [], tags: [], tasks: [] };
+const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+
+let state = { me: null, members: [], tags: [], tasks: [], google: { configured: false, connected: false } };
+let view = localStorage.getItem("view") === "tasks" ? "tasks" : "calendar";
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
 let tagFilter = "all"; // "all" | "none" | タグ ID
@@ -36,13 +39,19 @@ function showError(e) {
   setTimeout(() => (el.hidden = true), 5000);
 }
 
-async function load() {
+async function loadState() {
   try {
     state = await api("/state");
     render();
   } catch (e) {
     showError(e);
   }
+}
+
+// タスク・メンバーなどと、Google カレンダーの予定を取り直す
+async function load() {
+  await loadState();
+  if (state.me) await loadEvents();
 }
 
 // 変更を送ってから全体を取り直す（並び順・完了状態はサーバー側で決まる）
@@ -54,7 +63,7 @@ async function mutate(path, method, body) {
     ok = false;
     showError(e);
   }
-  if (state.me) await load();
+  if (state.me) await loadState();
   return ok;
 }
 
@@ -63,6 +72,7 @@ async function mutate(path, method, body) {
 function showAuth(mode) {
   state.me = null;
   $("#settings").close();
+  $("#event-dialog").close();
   $("#app").hidden = true;
   $("#auth").hidden = false;
   $("#login-form").hidden = mode !== "login";
@@ -187,6 +197,19 @@ document.addEventListener("click", (e) => {
   }
 });
 
+const memberById = (username) => state.members.find((m) => m.username === username);
+
+// 全員の作業では、チェックボックスは自分の分の完了を表す
+function taskToggle(task) {
+  const shared = task.assignee === ALL;
+  const toggle = el("input", { type: "checkbox", className: "toggle" });
+  toggle.checked = shared ? task.completedBy.includes(state.me) : task.done;
+  toggle.title = shared ? "自分の分を完了" : "完了";
+  toggle.setAttribute("aria-label", toggle.title);
+  toggle.addEventListener("change", () => mutate(`/tasks/${task.id}`, "PATCH", { done: toggle.checked }));
+  return toggle;
+}
+
 // ある人から見て「自分の分が終わったか」。全員の作業は本人の分だけで判定する
 function isDoneFor(task, username) {
   if (task.assignee === ALL && username) return task.completedBy.includes(username);
@@ -210,11 +233,29 @@ function isVisible(task) {
 
 function render() {
   $("#me").textContent = `${nameOf(state.me)} としてログイン中`;
+  renderView();
   renderNewTaskForm();
   renderFilters();
   renderTasks();
+  renderCalendar();
   if ($("#settings").open) renderSettings();
 }
+
+function renderView() {
+  $("#calendar-view").hidden = view !== "calendar";
+  $("#tasks-view").hidden = view !== "tasks";
+  for (const b of document.querySelectorAll("#tabs button")) {
+    b.setAttribute("aria-selected", String(b.dataset.view === view));
+  }
+}
+
+$("#tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-view]");
+  if (!btn) return;
+  view = btn.dataset.view;
+  localStorage.setItem("view", view);
+  renderView();
+});
 
 function renderNewTaskForm() {
   setOptions($("#assignee"), assigneeOptions(), $("#assignee").value || state.me);
@@ -255,12 +296,7 @@ function renderTasks() {
     li.classList.toggle("shared", shared);
     const update = (changes) => mutate(`/tasks/${task.id}`, "PATCH", changes);
 
-    // 全員の作業では、チェックボックスは自分の分の完了を表す
-    const toggle = li.querySelector(".toggle");
-    toggle.checked = shared ? task.completedBy.includes(state.me) : task.done;
-    toggle.title = shared ? "自分の分を完了" : "完了";
-    toggle.setAttribute("aria-label", toggle.title);
-    toggle.addEventListener("change", () => update({ done: toggle.checked }));
+    li.querySelector(".toggle").replaceWith(taskToggle(task));
 
     const title = li.querySelector(".title");
     title.textContent = task.title;
@@ -315,15 +351,607 @@ function startEdit(span, task) {
   input.addEventListener("blur", () => finish(true));
 }
 
+// ---- カレンダー ----
+
+let month = today().slice(0, 7); // 表示中の月 "YYYY-MM"
+let selectedDay = today();
+let calFilter = "all"; // "all" | ユーザー名
+let events = [];
+let eventsRequest = 0;
+
+function addDays(date, days) {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const weekday = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
+const formatDay = (date) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日（${WEEKDAYS[weekday(date)]}）`;
+
+// 表示する 6 週間（日曜はじまり）
+function gridRange() {
+  const first = `${month}-01`;
+  const start = addDays(first, -weekday(first));
+  return { start, end: addDays(start, 41) };
+}
+
+async function loadEvents() {
+  const request = ++eventsRequest;
+  if (!state.google.connected) {
+    events = [];
+    photos = [];
+    renderCalendar();
+    return;
+  }
+  const { start, end } = gridRange();
+  $("#cal-loading").hidden = false;
+  try {
+    const list = await api(`/events?from=${start}&to=${end}`);
+    if (request !== eventsRequest) return;
+    events = list;
+    await loadPhotos(request);
+  } catch (e) {
+    showError(e);
+    // 接続が切れていたら、設定の表示を新しくする
+    if (request === eventsRequest) await loadState();
+  } finally {
+    if (request === eventsRequest) {
+      $("#cal-loading").hidden = true;
+      renderCalendar();
+    }
+  }
+}
+
+function showMonth(next) {
+  month = next;
+  events = [];
+  renderCalendar();
+  loadEvents();
+}
+
+// 予定がかかる最初の日と最後の日
+function eventSpan(ev) {
+  const start = ev.start.slice(0, 10);
+  let end = ev.end.slice(0, 10);
+  // 0:00 ちょうどに終わる予定は、その日にはかからない
+  if (!ev.allDay && end > start && ev.end.slice(11) === "00:00") end = addDays(end, -1);
+  return [start, end < start ? start : end];
+}
+
+const eventColor = (ev) => memberById(ev.member)?.color ?? "gray";
+const eventOwner = (ev) => (ev.member && ev.member !== ALL && memberById(ev.member) ? nameOf(ev.member) : "全員");
+
+function eventVisible(ev) {
+  if (calFilter === "all") return true;
+  return ev.member === calFilter || !memberById(ev.member);
+}
+
+function taskVisibleOnCalendar(task) {
+  if (task.due === null) return false;
+  return calFilter === "all" || task.assignee === calFilter || task.assignee === ALL;
+}
+
+// 日付 → その日の予定・タスク
+function itemsByDay(start, end) {
+  const map = new Map();
+  const push = (day, item) => {
+    if (!map.has(day)) map.set(day, { events: [], tasks: [] });
+    map.get(day)[item.kind].push(item.value);
+  };
+  for (const ev of events.filter(eventVisible)) {
+    const [s, e] = eventSpan(ev);
+    for (let d = s < start ? start : s; d <= e && d <= end; d = addDays(d, 1)) push(d, { kind: "events", value: ev });
+  }
+  for (const task of state.tasks.filter(taskVisibleOnCalendar)) {
+    if (task.due >= start && task.due <= end) push(task.due, { kind: "tasks", value: task });
+  }
+  for (const items of map.values()) {
+    items.events.sort((a, b) => Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start));
+  }
+  return map;
+}
+
+function eventTimeLabel(ev, day) {
+  if (ev.allDay) return "終日";
+  const [s, e] = eventSpan(ev);
+  const startTime = ev.start.slice(11, 16);
+  const endTime = ev.end.slice(11, 16);
+  if (s === e) return `${startTime}–${endTime}`;
+  if (day === s) return `${startTime}〜`;
+  if (day === e) return `〜${endTime}`;
+  return "終日";
+}
+
+function renderCalendar() {
+  if (!state.me) return;
+  const [y, m] = month.split("-").map(Number);
+  $("#cal-title").textContent = `${y}年${m}月`;
+
+  calFilter = setOptions($("#cal-filter"), [
+    ["all", "2人の予定"],
+    ...membersMeFirst().map((mem) => [mem.username, mem.username === state.me ? "自分の予定" : `${mem.name}の予定`]),
+  ], calFilter);
+
+  const banner = $("#google-banner");
+  banner.hidden = state.google.connected;
+  banner.textContent = state.google.configured
+    ? "Google カレンダーが接続されていません。「設定」から接続すると予定を共有できます（期限付きのタスクは表示されます）。"
+    : "Google カレンダー連携がまだサーバーに設定されていません（期限付きのタスクだけを表示しています）。";
+
+  const { start, end } = gridRange();
+  const byDay = itemsByDay(start, end);
+  const now = today();
+  const grid = $("#cal-grid");
+  grid.replaceChildren(...WEEKDAYS.map((w, i) => el("div", { className: `cal-weekday wd-${i}`, textContent: w })));
+
+  for (let day = start; day <= end; day = addDays(day, 1)) {
+    const items = byDay.get(day) ?? { events: [], tasks: [] };
+    const chips = [
+      ...items.events.map((ev) => {
+        const time = ev.allDay || eventSpan(ev)[0] !== day ? "" : `${ev.start.slice(11, 16)} `;
+        return el("span", { className: `cal-item c-${eventColor(ev)}${ev.allDay ? " all-day" : ""}`, textContent: `${time}${ev.title}` });
+      }),
+      ...items.tasks.map((task) =>
+        el("span", { className: `cal-item task${isDoneFor(task, state.me) ? " done" : ""}`, textContent: `${isDoneFor(task, state.me) ? "☑" : "☐"} ${task.title}` }),
+      ),
+    ];
+    const MAX = 3;
+    const shown = chips.length > MAX ? [...chips.slice(0, MAX - 1), el("span", { className: "cal-more", textContent: `+${chips.length - MAX + 1}` })] : chips;
+
+    const cell = el("button", {
+      type: "button",
+      className: [
+        "cal-cell",
+        `wd-${weekday(day)}`,
+        day.slice(0, 7) !== month && "other-month",
+        day === now && "today",
+        day === selectedDay && "selected",
+      ].filter(Boolean).join(" "),
+    }, el("span", { className: "cell-head" },
+      el("span", { className: "num", textContent: Number(day.slice(8, 10)) }),
+      photoCountOnDay(day, items.events) > 0 ? el("span", { className: "cal-photo", textContent: "📷" }) : "",
+    ), ...shown);
+    const photoCount = photoCountOnDay(day, items.events);
+    cell.setAttribute(
+      "aria-label",
+      `${formatDay(day)} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
+    );
+    cell.addEventListener("click", () => selectDay(day));
+    cell.addEventListener("dblclick", () => openEventDialog(null, day));
+    grid.append(cell);
+  }
+  renderDayPanel(byDay.get(selectedDay));
+}
+
+function selectDay(day) {
+  selectedDay = day;
+  if (day.slice(0, 7) !== month) showMonth(day.slice(0, 7));
+  else renderCalendar();
+}
+
+function renderDayPanel(items = { events: [], tasks: [] }) {
+  $("#day-title").textContent = formatDay(selectedDay);
+  const add = $("#add-event");
+  add.disabled = !state.google.connected;
+  add.title = state.google.connected ? "" : "Google カレンダーを接続すると予定を追加できます";
+
+  const list = $("#day-items");
+  list.replaceChildren(
+    ...items.events.map((ev) => {
+      const count = photosForEvent(ev.id).length;
+      const li = el("li", { className: "day-event", tabIndex: 0 },
+        el("span", { className: `dot c-${eventColor(ev)}` }),
+        el("span", { className: "time", textContent: eventTimeLabel(ev, selectedDay) }),
+        el("span", { className: "title", textContent: ev.title }),
+        count ? el("span", { className: "photo-count", textContent: `📷${count}` }) : "",
+        el("span", { className: `chip tag c-${eventColor(ev)}`, textContent: eventOwner(ev) }),
+      );
+      li.addEventListener("click", () => openEventDialog(ev));
+      li.addEventListener("keydown", (e) => e.key === "Enter" && openEventDialog(ev));
+      return li;
+    }),
+    ...items.tasks.map((task) =>
+      el("li", { className: `day-task${isDoneFor(task, state.me) ? " done" : ""}` },
+        taskToggle(task),
+        el("span", { className: "time", textContent: "タスク" }),
+        el("span", { className: "title", textContent: task.title }),
+        el("span", { className: "chip", textContent: nameOf(task.assignee) }),
+      ),
+    ),
+  );
+  if (list.children.length === 0) list.append(el("li", { className: "note", textContent: "予定・タスクはありません" }));
+
+  renderPhotoSection($("#day-photos-section"), photosForDay(selectedDay), {
+    title: "この日の写真",
+    onFiles: (files) => uploadPhotos(files, { day: selectedDay }, $("#day-photos-section")),
+  });
+}
+
+$("#cal-prev").addEventListener("click", () => {
+  const [y, m] = month.split("-").map(Number);
+  showMonth(new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7));
+});
+$("#cal-next").addEventListener("click", () => {
+  const [y, m] = month.split("-").map(Number);
+  showMonth(new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7));
+});
+$("#cal-today").addEventListener("click", () => selectDay(today()));
+$("#cal-filter").addEventListener("change", (e) => {
+  calFilter = e.target.value;
+  renderCalendar();
+});
+$("#add-event").addEventListener("click", () => openEventDialog(null, selectedDay));
+
+$("#day-task").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const title = $("#day-task-title").value.trim();
+  if (!title) return;
+  const ok = await mutate("/tasks", "POST", { title, due: selectedDay, assignee: state.me, tags: [] });
+  if (ok) $("#day-task-title").value = "";
+});
+
+// ---- 予定の追加・編集 ----
+
+let editingEvent = null;
+
+function syncAllDay() {
+  const allDay = $("#ev-allday").checked;
+  for (const id of ["#ev-start-time", "#ev-end-time"]) {
+    $(id).hidden = allDay;
+    $(id).required = !allDay;
+  }
+}
+
+function openEventDialog(ev, day = selectedDay) {
+  if (!state.google.connected) {
+    showError(new Error("Google カレンダーを接続すると予定を追加・編集できます"));
+    return;
+  }
+  editingEvent = ev;
+  $("#event-dialog-title").textContent = ev ? "予定を編集" : "予定を追加";
+  $("#ev-title").value = ev?.title ?? "";
+  $("#ev-allday").checked = ev?.allDay ?? false;
+  $("#ev-start-date").value = ev ? ev.start.slice(0, 10) : day;
+  $("#ev-end-date").value = ev ? ev.end.slice(0, 10) : day;
+  $("#ev-start-time").value = ev && !ev.allDay ? ev.start.slice(11, 16) : "10:00";
+  $("#ev-end-time").value = ev && !ev.allDay ? ev.end.slice(11, 16) : "11:00";
+  setOptions($("#ev-member"), [
+    ...membersMeFirst().map((m) => [m.username, m.username === state.me ? `${m.name}（自分）` : m.name]),
+    [ALL, "全員（2人の予定）"],
+  ], ev ? (memberById(ev.member) ? ev.member : ALL) : state.me);
+  $("#ev-location").value = ev?.location ?? "";
+  $("#ev-note").value = ev?.note ?? "";
+  $("#ev-recurring").hidden = !ev?.recurring;
+  $("#ev-delete").hidden = !ev;
+  $("#ev-open").hidden = !ev?.url;
+  $("#ev-open").href = ev?.url ?? "#";
+  $("#ev-error").textContent = "";
+  pendingFiles = [];
+  renderEventPhotos();
+  syncAllDay();
+  $("#event-dialog").showModal();
+  if (!ev) $("#ev-title").focus();
+}
+
+$("#ev-allday").addEventListener("change", syncAllDay);
+
+// 開始を後ろにずらしたら、終了も同じだけずらす
+let previousStart = null;
+$("#ev-start-date").addEventListener("focus", (e) => (previousStart = e.target.value));
+$("#ev-start-date").addEventListener("change", (e) => {
+  const end = $("#ev-end-date");
+  if (previousStart && end.value && e.target.value) {
+    const shift = (Date.parse(e.target.value) - Date.parse(previousStart)) / 86400000;
+    end.value = addDays(end.value, shift);
+  }
+  if (end.value < e.target.value) end.value = e.target.value;
+  previousStart = e.target.value;
+});
+
+$("#event-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const allDay = $("#ev-allday").checked;
+  const body = {
+    title: $("#ev-title").value,
+    allDay,
+    start: allDay ? $("#ev-start-date").value : `${$("#ev-start-date").value}T${$("#ev-start-time").value}`,
+    end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${$("#ev-end-time").value}`,
+    member: $("#ev-member").value,
+    location: $("#ev-location").value,
+    note: $("#ev-note").value,
+  };
+  if (allDay ? body.end < body.start : body.end <= body.start) {
+    $("#ev-error").textContent = "終了は開始より後にしてください";
+    return;
+  }
+  try {
+    const path = editingEvent ? `/events/${encodeURIComponent(editingEvent.id)}` : "/events";
+    const saved = await api(path, { method: editingEvent ? "PUT" : "POST", body: JSON.stringify(body) });
+    // 新しい予定に選んでおいた写真は、予定ができてからアップロードする
+    if (pendingFiles.length > 0) {
+      const files = pendingFiles;
+      pendingFiles = [];
+      editingEvent = saved;
+      const ok = await uploadPhotos(files, { eventId: saved.id, day: body.start.slice(0, 10) }, $("#ev-photos-section"));
+      if (!ok) return; // 失敗した写真を確認できるよう、ダイアログは開いたままにする
+    }
+    $("#event-dialog").close();
+    selectedDay = body.start.slice(0, 10);
+    if (selectedDay.slice(0, 7) !== month) month = selectedDay.slice(0, 7);
+    await loadEvents();
+  } catch (err) {
+    $("#ev-error").textContent = err.message;
+  }
+});
+
+$("#ev-delete").addEventListener("click", async () => {
+  if (!editingEvent) return;
+  const count = photosForEvent(editingEvent.id).length;
+  const photoNote = count ? `\n付いている写真 ${count} 枚は Google ドライブのゴミ箱に移動します。` : "";
+  if (!confirm(`予定「${editingEvent.title}」を削除しますか？\nGoogle カレンダーからも削除されます。${photoNote}`)) return;
+  try {
+    await api(`/events/${encodeURIComponent(editingEvent.id)}`, { method: "DELETE" });
+    $("#event-dialog").close();
+    await loadEvents();
+  } catch (err) {
+    $("#ev-error").textContent = err.message;
+  }
+});
+
+// ---- 写真（Google ドライブに保存） ----
+
+const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const MAX_PHOTO_SIDE = 2560; // 長い辺をこのピクセル数までに縮める
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+
+let photos = [];
+let pendingFiles = []; // まだ保存していない新しい予定に付ける写真
+
+const photosForEvent = (eventId) => photos.filter((p) => p.eventId === eventId);
+const photosForDay = (day) => photos.filter((p) => p.eventId === null && p.day === day);
+const photoCountOnDay = (day, dayEvents) =>
+  photosForDay(day).length + dayEvents.reduce((n, ev) => n + photosForEvent(ev.id).length, 0);
+
+async function loadPhotos(request = eventsRequest) {
+  if (!state.google.photos) {
+    photos = [];
+    return;
+  }
+  const { start, end } = gridRange();
+  const list = await api("/photos/query", {
+    method: "POST",
+    body: JSON.stringify({ from: start, to: end, eventIds: events.map((ev) => ev.id) }),
+  });
+  if (request === eventsRequest) photos = list;
+}
+
+async function refreshPhotos() {
+  try {
+    await loadPhotos();
+  } catch (e) {
+    showError(e);
+  }
+  renderCalendar();
+  if ($("#event-dialog").open) renderEventPhotos();
+}
+
+// 大きな写真は縮めて JPEG にする（通信量とドライブの容量を節約する）
+async function preparePhoto(file) {
+  if (file.type === "image/gif") return file; // アニメーションを残すため GIF はそのまま
+  let bitmap;
+  try {
+    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
+  } catch {
+    if (PHOTO_TYPES.includes(file.type)) return file;
+    throw new Error("この形式の画像は読み込めません（JPEG / PNG などを選んでください）");
+  }
+  const scale = Math.min(1, MAX_PHOTO_SIDE / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && PHOTO_TYPES.includes(file.type) && file.size <= MAX_PHOTO_BYTES / 2) {
+    bitmap.close();
+    return file;
+  }
+  const canvas = el("canvas", { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) });
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("画像の変換に失敗しました"))), "image/jpeg", 0.9),
+  );
+}
+
+// 写真を順にアップロードする。すべて成功したら true
+async function uploadPhotos(files, target, section) {
+  const status = section.querySelector(".photo-status");
+  const errors = [];
+  for (const [i, file] of files.entries()) {
+    status.textContent = `アップロード中… ${i + 1} / ${files.length}`;
+    try {
+      const blob = await preparePhoto(file);
+      if (blob.size > MAX_PHOTO_BYTES) throw new Error("10MB を超えています");
+      const params = new URLSearchParams({ day: target.day });
+      if (target.eventId) params.set("eventId", target.eventId);
+      const res = await fetch(`/api/photos?${params}`, {
+        method: "POST",
+        headers: { "Content-Type": blob.type },
+        body: blob,
+      });
+      if (res.status === 401) {
+        showAuth("login");
+        return false;
+      }
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `HTTP ${res.status}`);
+    } catch (e) {
+      errors.push(`${file.name}: ${e.message}`);
+    }
+  }
+  await refreshPhotos();
+  // 再描画で消えないよう、描画のあとに結果を表示する
+  const current = section.querySelector(".photo-status");
+  current.textContent = errors.length ? `アップロードできなかった写真があります\n${errors.join("\n")}` : "";
+  current.classList.toggle("error", errors.length > 0);
+  return errors.length === 0;
+}
+
+// 写真の一覧と「＋写真」ボタン
+function renderPhotoSection(section, list, { title, onFiles, previews = [] }) {
+  if (!state.google.connected) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  const head = el("div", { className: "photo-head" }, el("span", { textContent: title }));
+  const status = section.querySelector(".photo-status") ?? el("p", { className: "photo-status note", role: "status" });
+
+  if (!state.google.photos) {
+    section.replaceChildren(head, el("p", {
+      className: "note",
+      textContent: "写真を使うには、「設定」から Google アカウントをもう一度接続し、Google ドライブへのアクセスを許可してください。",
+    }));
+    return;
+  }
+
+  const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  input.addEventListener("change", () => {
+    const files = [...input.files];
+    input.value = "";
+    if (files.length) onFiles(files);
+  });
+  const add = el("label", { className: "add-photo", textContent: "＋ 写真" }, input);
+  head.append(add);
+
+  const strip = el("div", { className: "photo-strip" },
+    ...list.map((p) => {
+      const btn = el("button", { type: "button", className: "thumb", title: "拡大" },
+        el("img", { src: p.url, alt: "", loading: "lazy" }));
+      btn.addEventListener("click", () => openPhotoViewer(p));
+      return btn;
+    }),
+    ...previews.map((url) => el("span", { className: "thumb pending" }, el("img", { src: url, alt: "" }))),
+  );
+  section.replaceChildren(head, list.length || previews.length ? strip : el("p", { className: "note", textContent: "写真はありません" }), status);
+}
+
+let previewUrls = [];
+
+function renderEventPhotos() {
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = pendingFiles.map((f) => URL.createObjectURL(f));
+  renderPhotoSection($("#ev-photos-section"), editingEvent ? photosForEvent(editingEvent.id) : [], {
+    title: editingEvent ? "写真" : "写真（予定の保存時にアップロード）",
+    previews: previewUrls,
+    onFiles: (files) => {
+      if (editingEvent) {
+        uploadPhotos(files, { eventId: editingEvent.id, day: editingEvent.start.slice(0, 10) }, $("#ev-photos-section"));
+      } else {
+        pendingFiles.push(...files);
+        renderEventPhotos();
+      }
+    },
+  });
+}
+
+let viewingPhoto = null;
+
+function openPhotoViewer(photo) {
+  viewingPhoto = photo;
+  const when = new Date(photo.createdAt).toLocaleDateString("ja-JP");
+  $("#pv-info").textContent = `${nameOf(photo.uploadedBy)} が追加（${when}）`;
+  $("#pv-img").src = photo.url;
+  $("#pv-drive").href = photo.driveUrl;
+  $("#photo-viewer").showModal();
+}
+
+$("#photo-viewer").addEventListener("close", () => ($("#pv-img").src = ""));
+$("#photo-viewer").addEventListener("click", (e) => {
+  // 写真の外側（背景）をクリックしたら閉じる
+  if (e.target === e.currentTarget) e.currentTarget.close();
+});
+
+$("#pv-delete").addEventListener("click", async () => {
+  if (!viewingPhoto || !confirm("この写真を削除しますか？\n（Google ドライブのゴミ箱に移動します）")) return;
+  try {
+    await api(`/photos/${viewingPhoto.id}`, { method: "DELETE" });
+    $("#photo-viewer").close();
+    await refreshPhotos();
+  } catch (e) {
+    alert(e.message);
+  }
+});
+
+// ---- 設定（Google カレンダー・メンバー・タグ・PIN） ----
+
+let calendarsCache = null;
+
+async function renderGoogleSettings() {
+  const g = state.google;
+  const box = $("#google-settings");
+  if (!g.configured) {
+    box.replaceChildren(el("p", {
+      className: "note",
+      textContent: "サーバーに GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET が設定されていません。",
+    }));
+    return;
+  }
+  if (!g.connected) {
+    calendarsCache = null;
+    box.replaceChildren(
+      el("p", { className: "note", textContent: "予定を共有する Google アカウントを 1 つ接続します。2人とも、このアプリからそのカレンダーの予定を見たり追加したりできます。" }),
+      el("a", { className: "button primary", href: "/api/google/connect", textContent: "Google アカウントを接続" }),
+    );
+    return;
+  }
+
+  const select = el("select", { ariaLabel: "共有するカレンダー" });
+  setOptions(select, [[g.calendarId, g.calendarName]], g.calendarId);
+  select.addEventListener("change", async () => {
+    try {
+      state.google = await api("/google/calendar", { method: "POST", body: JSON.stringify({ id: select.value }) });
+      events = [];
+      await loadEvents();
+    } catch (e) {
+      showError(e);
+      select.value = g.calendarId;
+    }
+  });
+  const disconnect = el("button", { type: "button", className: "small", textContent: "接続を解除" });
+  disconnect.addEventListener("click", async () => {
+    if (!confirm("Google カレンダーとの接続を解除しますか？\n（Google カレンダーの予定は消えません）")) return;
+    await mutate("/google/disconnect", "POST");
+    await loadEvents();
+  });
+  box.replaceChildren(
+    el("p", { className: "google-account" }, el("span", { textContent: `接続中: ${g.account}` }), disconnect),
+    el("label", { className: "google-calendar" }, "共有するカレンダー", select),
+  );
+  if (!g.photos) {
+    box.append(
+      el("p", { className: "note", textContent: "写真を使うには Google ドライブへのアクセスが必要です。もう一度接続して、ドライブの項目も許可してください。" }),
+      el("a", { className: "button", href: "/api/google/connect", textContent: "再接続して写真を有効にする" }),
+    );
+  } else {
+    box.append(el("p", { className: "note", textContent: "写真はこのアカウントの Google ドライブの「2人の予定 の写真」フォルダに保存されます。" }));
+  }
+
+  try {
+    calendarsCache ??= await api("/google/calendars");
+    setOptions(select, calendarsCache.map((c) => [c.id, c.primary ? `${c.name}（メイン）` : c.name]), g.calendarId);
+  } catch (e) {
+    showError(e);
+  }
+}
+
 // ---- 設定（メンバー・タグ・PIN） ----
 
 function renderSettings() {
+  renderGoogleSettings();
   $("#member-list").replaceChildren(
     ...state.members.map((m) => {
       const isMe = m.username === state.me;
       const path = `/members/${encodeURIComponent(m.username)}`;
       const name = el("input", { type: "text", value: m.name, maxLength: 50, ariaLabel: "表示名" });
       name.addEventListener("change", () => mutate(path, "PATCH", { name: name.value }));
+      const color = el("select", { ariaLabel: "予定の色", className: `member-color c-${m.color}` });
+      setOptions(color, COLORS, m.color);
+      color.addEventListener("change", () => mutate(path, "PATCH", { color: color.value }));
 
       const actions = el("span", { className: "actions" });
       if (!isMe) {
@@ -341,7 +969,7 @@ function renderSettings() {
         actions.append(reset, del);
       }
       const label = el("span", { className: "username", textContent: isMe ? `@${m.username}（自分）` : `@${m.username}` });
-      return el("li", {}, name, label, actions);
+      return el("li", {}, color, name, label, actions);
     }),
   );
 
@@ -440,12 +1068,27 @@ document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && state.me) load();
 });
 
+// Google の接続画面から戻ってきたときの結果を表示する
+function handleGoogleReturn() {
+  const params = new URLSearchParams(location.search);
+  const connected = params.get("google") === "connected";
+  const error = params.get("google_error");
+  if (!connected && !error) return;
+  history.replaceState(null, "", "/");
+  renderSettings();
+  $("#settings").showModal();
+  if (error) alert(`Google カレンダーに接続できませんでした: ${error}`);
+}
+
 async function init() {
   try {
     const session = await api("/session");
     if (session.setupRequired) showAuth("setup");
     else if (!session.me) showAuth("login");
-    else await enterApp();
+    else {
+      await enterApp();
+      handleGoogleReturn();
+    }
   } catch (e) {
     $("#auth").hidden = false;
     $("#auth-error").textContent = `エラー: ${e.message}`;

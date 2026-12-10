@@ -1,5 +1,6 @@
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
-import { ALL, HttpError, TAG_COLORS, type TaskPatch } from "./model";
+import { ALL, type EventInput, HttpError, TAG_COLORS, type TaskPatch } from "./model";
+import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "./photos";
 import type { TaskStore } from "./store";
 
 const json = (data: unknown, status = 200, setCookie?: string) =>
@@ -41,6 +42,46 @@ function parseColor(v: unknown): string {
   return v;
 }
 
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+function parseDate(v: unknown, label: string): string {
+  if (typeof v !== "string" || !DATE_RE.test(v) || Number.isNaN(Date.parse(v))) {
+    throw bad(`${label}は YYYY-MM-DD 形式です`);
+  }
+  return v;
+}
+
+function parseOptionalText(v: unknown, label: string, max: number): string {
+  if (v === undefined || v === null) return "";
+  if (typeof v !== "string") throw bad(`${label}は文字列です`);
+  if (v.length > max) throw bad(`${label}は${max}文字以内にしてください`);
+  return v.trim();
+}
+
+function parseEvent(b: Record<string, unknown>, me: string): EventInput {
+  const allDay = b.allDay === true;
+  const re = allDay ? DATE_RE : DATETIME_RE;
+  const format = allDay ? "YYYY-MM-DD" : "YYYY-MM-DDTHH:MM";
+  for (const [key, label] of [["start", "開始"], ["end", "終了"]] as const) {
+    if (typeof b[key] !== "string" || !re.test(b[key]) || Number.isNaN(Date.parse(b[key]))) {
+      throw bad(`${label}は ${format} 形式です`);
+    }
+  }
+  const start = b.start as string;
+  const end = b.end as string;
+  if (allDay ? end < start : end <= start) throw bad("終了は開始より後にしてください");
+  return {
+    title: parseText(b.title, "予定のタイトル", 200),
+    allDay,
+    start,
+    end,
+    location: parseOptionalText(b.location, "場所", 300),
+    note: parseOptionalText(b.note, "メモ", 4000),
+    member: b.member === undefined ? me : parseAssignee(b.member),
+  };
+}
+
 function parseTagIds(v: unknown): string[] {
   if (!Array.isArray(v) || !v.every((s) => typeof s === "string")) throw bad("tags は文字列の配列です");
   return [...new Set(v as string[])];
@@ -56,15 +97,50 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   throw bad("リクエストの形式が正しくありません");
 }
 
+// 予定の「誰の予定か」を確かめ、Google の予定に付ける色を返す（全員の予定は色なし）
+function memberColor(store: TaskStore, member: string): string | null {
+  if (member === ALL) return null;
+  const m = store.member(member);
+  if (!m) throw bad("メンバーがいません");
+  return m.color;
+}
+
+const redirect = (location: string) => new Response(null, { status: 302, headers: { Location: location } });
+
+// Google から戻ってきたときの処理。結果は画面に戻して表示する
+async function googleCallback(url: URL, store: TaskStore, me: string): Promise<Response> {
+  const back = (params: Record<string, string>) => redirect(`/?${new URLSearchParams(params)}#settings`);
+  const error = url.searchParams.get("error");
+  if (error) {
+    return back({ google_error: error === "access_denied" ? "Google での許可がキャンセルされました" : error });
+  }
+  try {
+    await store.google.handleCallback(
+      url.origin,
+      url.searchParams.get("code") ?? "",
+      url.searchParams.get("state") ?? "",
+      me,
+    );
+    return back({ google: "connected" });
+  } catch (e) {
+    if (e instanceof HttpError) return back({ google_error: e.message });
+    throw e;
+  }
+}
+
 export async function handleApi(req: Request, store: TaskStore): Promise<Response> {
-  const [, resource, rawId, ...rest] = new URL(req.url).pathname.split("/").filter(Boolean);
+  const url = new URL(req.url);
+  const [, resource, rawId, ...rest] = url.pathname.split("/").filter(Boolean);
   if (rest.length > 0) throw new HttpError(404, "not found");
   const id = rawId === undefined ? undefined : decodeURIComponent(rawId);
   const method = req.method;
 
-  // 他サイトからのフォーム送信（CSRF）を防ぐため、更新系は JSON に限定する
-  if (method !== "GET" && !req.headers.get("Content-Type")?.startsWith("application/json")) {
-    throw new HttpError(415, "Content-Type は application/json にしてください");
+  // 他サイトからのフォーム送信（CSRF）を防ぐため、更新系は JSON に限定する。
+  // 写真のアップロードだけは画像そのもの（フォームからは送れない Content-Type）を受け付ける
+  const contentType = req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() ?? "";
+  const isPhotoUpload = resource === "photos" && id === undefined && method === "POST";
+  if (isPhotoUpload ? !PHOTO_TYPES.includes(contentType) : method !== "GET" && contentType !== "application/json") {
+    throw new HttpError(415, isPhotoUpload ? "JPEG / PNG / WebP / GIF の画像を選んでください" : "Content-Type は application/json にしてください");
   }
 
   const token = readCookie(req, SESSION_COOKIE);
@@ -109,12 +185,98 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
 
   // ---- ここから先はログインが必要 ----
   const me = await store.sessionUser(token);
-  if (!me) throw new HttpError(401, "ログインしてください");
+  if (!me) {
+    // 画面遷移で来るものは、JSON ではなくトップに戻す
+    if (resource === "google" && method === "GET" && (id === "connect" || id === "callback")) return redirect("/");
+    throw new HttpError(401, "ログインしてください");
+  }
 
   switch (resource) {
     case "state":
       if (id === undefined && method === "GET") {
-        return json({ me: me.username, members: store.members(), tags: store.tags(), tasks: store.tasks() });
+        return json({
+          me: me.username,
+          members: store.members(),
+          tags: store.tags(),
+          tasks: store.tasks(),
+          google: store.google.status(),
+        });
+      }
+      break;
+
+    case "google":
+      if (id === "connect" && method === "GET") {
+        try {
+          return redirect(store.google.authUrl(url.origin, me.username));
+        } catch (e) {
+          if (e instanceof HttpError) return redirect(`/?${new URLSearchParams({ google_error: e.message })}`);
+          throw e;
+        }
+      }
+      if (id === "callback" && method === "GET") return googleCallback(url, store, me.username);
+      if (id === "calendars" && method === "GET") return json(await store.google.listCalendars());
+      if (id === "calendar" && method === "POST") {
+        const b = await readBody(req);
+        if (typeof b.id !== "string" || !b.id) throw bad("カレンダーを指定してください");
+        return json(await store.google.selectCalendar(b.id));
+      }
+      if (id === "disconnect" && method === "POST") {
+        await store.google.disconnect();
+        return noContent();
+      }
+      break;
+
+    case "events":
+      if (id === undefined && method === "GET") {
+        const from = parseDate(url.searchParams.get("from"), "from");
+        const to = parseDate(url.searchParams.get("to"), "to");
+        if (to < from) throw bad("to は from 以降にしてください");
+        if (Date.parse(to) - Date.parse(from) > 100 * 24 * 60 * 60 * 1000) throw bad("期間は 100 日以内にしてください");
+        return json(await store.google.events(from, to));
+      }
+      if (id === undefined && method === "POST") {
+        const input = parseEvent(await readBody(req), me.username);
+        return json(await store.google.createEvent(input, memberColor(store, input.member)), 201);
+      }
+      if (id !== undefined && method === "PUT") {
+        const input = parseEvent(await readBody(req), me.username);
+        return json(await store.google.updateEvent(id, input, memberColor(store, input.member)));
+      }
+      if (id !== undefined && method === "DELETE") {
+        await store.google.deleteEvent(id);
+        await store.photos.removeForEvent(id);
+        return noContent();
+      }
+      break;
+
+    case "photos":
+      // 写真の一覧：期間内の日付の写真と、表示中の予定の写真
+      if (id === "query" && method === "POST") {
+        const b = await readBody(req);
+        const from = parseDate(b.from, "from");
+        const to = parseDate(b.to, "to");
+        if (!Array.isArray(b.eventIds) || !b.eventIds.every((s) => typeof s === "string") || b.eventIds.length > 5000) {
+          throw bad("eventIds は文字列の配列です");
+        }
+        return json(store.photos.query(from, to, b.eventIds as string[]));
+      }
+      if (id === undefined && method === "POST") {
+        if (Number(req.headers.get("Content-Length")) > MAX_PHOTO_BYTES) {
+          throw new HttpError(413, "画像は 10MB 以下にしてください");
+        }
+        // 本体を読み切ってから検証する（読む前に応答すると接続が切れることがある）
+        const bytes = await req.arrayBuffer();
+        const eventId = url.searchParams.get("eventId") || null;
+        if (eventId !== null && eventId.length > 1024) throw bad("eventId が正しくありません");
+        const day = parseDate(url.searchParams.get("day"), "day");
+        if (bytes.byteLength === 0) throw bad("画像が空です");
+        if (bytes.byteLength > MAX_PHOTO_BYTES) throw new HttpError(413, "画像は 10MB 以下にしてください");
+        return json(await store.photos.add(bytes, contentType, { eventId, day }, me.username), 201);
+      }
+      if (id !== undefined && id !== "query" && method === "GET") return store.photos.get(id);
+      if (id !== undefined && method === "DELETE") {
+        await store.photos.remove(id);
+        return noContent();
       }
       break;
 
@@ -168,8 +330,9 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       }
       if (id !== undefined && method === "PATCH") {
         const b = await readBody(req);
-        const patch: { name?: string; pin?: string } = {};
+        const patch: { name?: string; color?: string; pin?: string } = {};
         if ("name" in b) patch.name = parseText(b.name, "表示名", 50);
+        if ("color" in b) patch.color = parseColor(b.color);
         if ("pin" in b) {
           if (id.toLowerCase() === me.username) throw bad("自分の PIN は「PIN を変更」から変えてください");
           patch.pin = parsePin(b.pin);

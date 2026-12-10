@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>タスクリスト</title>
+  <title>2人の予定</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <section id="auth" hidden>
-    <h1>タスクリスト</h1>
+    <h1>2人の予定</h1>
 
     <form id="login-form" hidden>
       <label>ユーザー名
@@ -39,11 +39,47 @@
 
   <main id="app" hidden>
     <header>
-      <h1>タスクリスト</h1>
+      <h1>2人の予定</h1>
       <span id="me"></span>
       <button id="open-settings" type="button">設定</button>
     </header>
 
+    <nav id="tabs" role="tablist">
+      <button type="button" role="tab" data-view="calendar">カレンダー</button>
+      <button type="button" role="tab" data-view="tasks">タスク</button>
+    </nav>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <section id="calendar-view" hidden>
+      <p id="google-banner" class="banner" hidden></p>
+
+      <div class="cal-head">
+        <button id="cal-prev" type="button" aria-label="前の月">‹</button>
+        <h2 id="cal-title"></h2>
+        <button id="cal-next" type="button" aria-label="次の月">›</button>
+        <button id="cal-today" type="button">今日</button>
+        <select id="cal-filter" aria-label="表示する人"></select>
+      </div>
+
+      <div id="cal-grid" class="cal-grid"></div>
+      <p id="cal-loading" class="note" hidden>予定を読み込み中…</p>
+
+      <section id="day-panel">
+        <div class="day-head">
+          <h3 id="day-title"></h3>
+          <button id="add-event" type="button" class="primary">＋ 予定</button>
+        </div>
+        <ul id="day-items" class="day-items"></ul>
+        <div id="day-photos-section" class="photo-section" hidden></div>
+        <form id="day-task" class="add-form">
+          <input id="day-task-title" type="text" placeholder="この日が期限のタスクを追加" maxlength="500" required autocomplete="off">
+          <button type="submit">追加</button>
+        </form>
+      </section>
+    </section>
+
+    <section id="tasks-view" hidden>
     <form id="new-task">
       <input id="title" type="text" placeholder="新しいタスク" maxlength="500" required autocomplete="off">
       <div class="row">
@@ -68,14 +104,65 @@
 
     <ul id="tasks"></ul>
     <p id="empty" hidden>タスクはありません</p>
-    <p id="error" class="error" role="alert" hidden></p>
+    </section>
   </main>
+
+  <dialog id="photo-viewer" class="photo-viewer">
+    <form method="dialog" class="dialog-head">
+      <span id="pv-info" class="note"></span>
+      <button aria-label="閉じる">×</button>
+    </form>
+    <img id="pv-img" alt="">
+    <div class="event-actions">
+      <button id="pv-delete" type="button" class="danger">削除</button>
+      <a id="pv-drive" target="_blank" rel="noopener">Google ドライブで開く</a>
+    </div>
+  </dialog>
+
+  <dialog id="event-dialog">
+    <form method="dialog" class="dialog-head">
+      <h2 id="event-dialog-title">予定</h2>
+      <button aria-label="閉じる">×</button>
+    </form>
+    <form id="event-form" class="event-form">
+      <input id="ev-title" type="text" placeholder="タイトル" maxlength="200" required autocomplete="off">
+      <label class="check"><input id="ev-allday" type="checkbox"> 終日</label>
+      <div class="when">
+        <span>開始</span>
+        <input id="ev-start-date" type="date" required>
+        <input id="ev-start-time" type="time" step="300">
+      </div>
+      <div class="when">
+        <span>終了</span>
+        <input id="ev-end-date" type="date" required>
+        <input id="ev-end-time" type="time" step="300">
+      </div>
+      <label>誰の予定
+        <select id="ev-member"></select>
+      </label>
+      <input id="ev-location" type="text" placeholder="場所" maxlength="300">
+      <textarea id="ev-note" placeholder="メモ" maxlength="4000" rows="3"></textarea>
+      <div id="ev-photos-section" class="photo-section" hidden></div>
+      <p id="ev-recurring" class="note" hidden>繰り返し予定のうち、この回だけを変更・削除します。</p>
+      <p id="ev-error" class="error" role="alert"></p>
+      <div class="event-actions">
+        <button id="ev-delete" type="button" class="danger">削除</button>
+        <a id="ev-open" target="_blank" rel="noopener">Google で開く</a>
+        <button type="submit" class="primary">保存</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="settings">
     <form method="dialog" class="dialog-head">
       <h2>設定</h2>
       <button aria-label="閉じる">×</button>
     </form>
+
+    <section>
+      <h3>Google カレンダー</h3>
+      <div id="google-settings"></div>
+    </section>
 
     <section>
       <h3>メンバー</h3>

@@ -272,7 +272,224 @@ button.small { padding: 3px 8px; font-size: 0.75rem; }
 .add-form { display: flex; flex-wrap: wrap; gap: 6px; }
 .add-form input { flex: 1; min-width: 120px; }
 
+/* ---- ボタン共通 ---- */
+
+.primary, a.button.primary {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+a.button {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 8px 14px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+.danger { color: var(--danger); }
+textarea {
+  font: inherit;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+
+/* ---- タブ ---- */
+
+#tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+#tabs button {
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  padding: 8px 16px;
+  font-weight: 600;
+}
+#tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+
+/* ---- カレンダー ---- */
+
+.banner {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  color: var(--muted);
+  background: var(--card);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.cal-head { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.cal-head h2 { margin: 0 6px; font-size: 1.15rem; min-width: 7.5em; text-align: center; }
+.cal-head button { padding: 4px 10px; white-space: nowrap; }
+.cal-head select { margin-left: auto; padding: 4px 8px; font-size: 0.85rem; }
+
+.cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  background: var(--border);
+  gap: 1px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.cal-weekday {
+  background: var(--card);
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--muted);
+  padding: 4px 0;
+}
+.wd-0 .num, .cal-weekday.wd-0 { color: var(--c-red); }
+.wd-6 .num, .cal-weekday.wd-6 { color: var(--c-blue); }
+
+.cal-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  min-height: 84px;
+  padding: 3px;
+  border: none;
+  border-radius: 0;
+  background: var(--card);
+  text-align: left;
+  overflow: hidden;
+}
+.cal-cell.other-month { background: var(--bg); }
+.cal-cell.other-month > * { opacity: 0.55; }
+.cal-cell .num {
+  align-self: flex-start;
+  font-size: 0.75rem;
+  line-height: 1;
+  padding: 3px 4px;
+  border-radius: 999px;
+}
+.cal-cell.today .num { background: var(--accent); color: #fff; font-weight: 700; }
+.cal-cell.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+.cal-item {
+  display: block;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  padding: 0 3px;
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--c, var(--text));
+  border-left: 3px solid var(--c, var(--muted));
+}
+.cal-item.all-day {
+  border-left: none;
+  background: color-mix(in srgb, var(--c) 18%, transparent);
+}
+.cal-item.task { --c: var(--muted); border-left-style: dotted; }
+.cal-item.task.done { text-decoration: line-through; opacity: 0.6; }
+.cal-more { font-size: 0.68rem; color: var(--muted); padding: 0 3px; }
+
+#day-panel {
+  margin-top: 16px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.day-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.day-head h3 { margin: 0; font-size: 1rem; }
+.day-head button { padding: 4px 12px; }
+
+.day-items { list-style: none; margin: 0 0 10px; padding: 0; }
+.day-items li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--border);
+}
+.day-items li.note { border: none; }
+.day-event { cursor: pointer; }
+.day-event:hover { background: var(--bg); }
+.day-items .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex-shrink: 0; }
+.day-items .toggle { width: 16px; height: 16px; margin: 0; flex-shrink: 0; }
+.day-items .time { font-size: 0.75rem; color: var(--muted); min-width: 6.5em; }
+.day-items .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.day-task.done .title { text-decoration: line-through; color: var(--muted); }
+
+/* ---- 予定ダイアログ ---- */
+
+.event-form { display: flex; flex-direction: column; gap: 10px; }
+.event-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.event-form label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
+.event-form .when { display: flex; align-items: center; gap: 6px; }
+.event-form .when span { width: 2.5em; font-size: 0.85rem; color: var(--muted); }
+.event-form .when input[type="date"] { flex: 1; }
+#ev-error:empty { display: none; }
+.event-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.event-actions .primary { margin-left: auto; }
+.event-actions a { font-size: 0.85rem; color: var(--muted); }
+.event-actions .danger { background: none; }
+
+/* ---- 写真 ---- */
+
+.cell-head { display: flex; align-items: center; justify-content: space-between; }
+.cal-photo { font-size: 0.65rem; line-height: 1; }
+.photo-count { font-size: 0.75rem; color: var(--muted); }
+
+.photo-section { margin: 4px 0 12px; }
+.photo-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; font-size: 0.85rem; color: var(--muted); }
+.photo-head .add-photo {
+  display: inline-block;
+  flex-direction: row;
+  padding: 3px 10px;
+  font-size: 0.8rem;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.photo-head .add-photo:hover { border-color: var(--accent); }
+.photo-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+.thumb {
+  display: block;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+}
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb.pending { opacity: 0.6; border-style: dashed; }
+.photo-status { white-space: pre-line; }
+.photo-status:empty { display: none; }
+
+dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12px; }
+#pv-img { display: block; max-width: 100%; max-height: calc(100vh - 160px); margin: 0 auto; border-radius: 6px; }
+
+/* ---- 設定: Google ---- */
+
+.google-account { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; overflow-wrap: anywhere; }
+.google-calendar { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.settings-list select.member-color { color: var(--c); font-weight: 600; }
+
 @media (max-width: 480px) {
   header { flex-wrap: wrap; }
   #me { order: 3; flex-basis: 100%; }
+  main { padding: 20px 8px; }
+  .cal-cell { min-height: 64px; padding: 2px 1px; }
+  .cal-item { font-size: 0.6rem; padding: 0 2px; }
+  .cal-head { gap: 4px; }
+  .cal-head h2 { min-width: 0; margin: 0 2px; font-size: 1rem; }
+  .cal-head select { max-width: 8.5em; }
 }
