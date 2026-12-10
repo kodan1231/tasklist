@@ -77,9 +77,32 @@ function parseEvent(b: Record<string, unknown>, me: string): EventInput {
     start,
     end,
     location: parseOptionalText(b.location, "場所", 300),
+    link: parseLink(b.link),
     note: parseOptionalText(b.note, "メモ", 4000),
-    member: b.member === undefined ? me : parseAssignee(b.member),
+    members: b.members === undefined ? [me] : parseMembers(b.members),
   };
+}
+
+function parseLink(v: unknown): string {
+  const link = parseOptionalText(v, "URL", 1000);
+  if (!link) return "";
+  let url: URL;
+  try {
+    url = new URL(link);
+  } catch {
+    throw bad("URL は https:// から始まる形で入力してください");
+  }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw bad("URL は https:// から始まる形で入力してください");
+  return url.href;
+}
+
+function parseMembers(v: unknown): string[] {
+  if (!Array.isArray(v) || !v.every((s) => typeof s === "string" && s && s !== ALL)) {
+    throw bad("誰の予定かを選んでください");
+  }
+  const members = [...new Set((v as string[]).map((s) => s.toLowerCase()))];
+  if (members.length === 0) throw bad("誰の予定かを 1 人以上選んでください");
+  return members;
 }
 
 function parseTagIds(v: unknown): string[] {
@@ -98,11 +121,11 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
 }
 
 // 予定の「誰の予定か」を確かめ、Google の予定に付ける色を返す（全員の予定は色なし）
-function memberColor(store: TaskStore, member: string): string | null {
-  if (member === ALL) return null;
-  const m = store.member(member);
-  if (!m) throw bad("メンバーがいません");
-  return m.color;
+// 1 人だけの予定はその人の色、複数人の予定は色なし（Google の既定色）
+function memberColor(store: TaskStore, members: string[]): string | null {
+  const found = members.map((u) => store.member(u));
+  if (found.some((m) => !m)) throw bad("メンバーがいません");
+  return found.length === 1 ? found[0]!.color : null;
 }
 
 const redirect = (location: string) => new Response(null, { status: 302, headers: { Location: location } });
@@ -226,6 +249,15 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       }
       break;
 
+    case "search":
+      if (id === undefined && method === "GET") {
+        const q = (url.searchParams.get("q") ?? "").trim();
+        if (!q) throw bad("検索する文字を入力してください");
+        if (q.length > 100) throw bad("検索する文字は 100 文字以内にしてください");
+        return json(await store.google.searchEvents(q));
+      }
+      break;
+
     case "events":
       if (id === undefined && method === "GET") {
         const from = parseDate(url.searchParams.get("from"), "from");
@@ -236,11 +268,11 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       }
       if (id === undefined && method === "POST") {
         const input = parseEvent(await readBody(req), me.username);
-        return json(await store.google.createEvent(input, memberColor(store, input.member)), 201);
+        return json(await store.google.createEvent(input, memberColor(store, input.members)), 201);
       }
       if (id !== undefined && method === "PUT") {
         const input = parseEvent(await readBody(req), me.username);
-        return json(await store.google.updateEvent(id, input, memberColor(store, input.member)));
+        return json(await store.google.updateEvent(id, input, memberColor(store, input.members)));
       }
       if (id !== undefined && method === "DELETE") {
         await store.google.deleteEvent(id);

@@ -39,25 +39,50 @@
   </section>
 
   <main id="app" hidden>
-    <header>
-      <h1>2人の予定</h1>
-      <span id="me"></span>
-      <button id="open-settings" type="button">設定</button>
-    </header>
-
-    <nav id="tabs" role="tablist">
-      <button type="button" role="tab" data-view="calendar">カレンダー</button>
-      <button type="button" role="tab" data-view="tasks">タスク</button>
-    </nav>
+    <div class="topbar">
+      <nav id="tabs" role="tablist">
+        <button type="button" role="tab" data-view="calendar">カレンダー</button>
+        <button type="button" role="tab" data-view="tasks">タスク</button>
+      </nav>
+      <div class="top-actions">
+        <button id="open-search" type="button" class="icon-button" aria-label="検索" aria-expanded="false" title="検索">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        </button>
+        <button id="open-settings" type="button" class="icon-button" aria-label="設定" title="設定">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+        </button>
+      </div>
+    </div>
 
     <p id="error" class="error" role="alert" hidden></p>
 
     <section id="calendar-view" hidden>
       <p id="google-banner" class="banner" hidden></p>
 
+      <form id="search-form" class="search-form" role="search" hidden>
+        <input id="search-input" type="search" placeholder="予定・タスクを検索" maxlength="100" autocomplete="off" enterkeyhint="search">
+        <button id="search-clear" type="button">閉じる</button>
+      </form>
+
+      <section id="search-results" hidden>
+        <p id="search-status" class="note"></p>
+        <ul id="search-list" class="search-list"></ul>
+      </section>
+
+      <div id="calendar-main">
       <div class="cal-head">
         <button id="cal-prev" type="button" aria-label="前の月">‹</button>
-        <h2 id="cal-title"></h2>
+        <div class="month-picker-wrap">
+          <button id="cal-title" type="button" aria-haspopup="dialog" aria-expanded="false" title="年月を選ぶ"></button>
+          <div id="month-picker" class="month-picker" hidden>
+            <div class="mp-year">
+              <button id="mp-prev-year" type="button" aria-label="前の年">‹</button>
+              <span id="mp-year"></span>
+              <button id="mp-next-year" type="button" aria-label="次の年">›</button>
+            </div>
+            <div id="mp-months" class="mp-months"></div>
+          </div>
+        </div>
         <button id="cal-next" type="button" aria-label="次の月">›</button>
         <button id="cal-today" type="button">今日</button>
         <select id="cal-filter" aria-label="表示する人"></select>
@@ -78,6 +103,7 @@
           <button type="submit">追加</button>
         </form>
       </section>
+      </div>
     </section>
 
     <section id="tasks-view" hidden>
@@ -139,10 +165,21 @@
         <input id="ev-end-date" type="date" required>
         <input id="ev-end-time" type="time" step="300">
       </div>
-      <label>誰の予定
-        <select id="ev-member"></select>
-      </label>
-      <input id="ev-location" type="text" placeholder="場所" maxlength="300">
+      <fieldset class="member-field">
+        <legend>誰の予定（複数選べます）</legend>
+        <div id="ev-members" class="member-checks"></div>
+      </fieldset>
+      <div class="place-field">
+        <input id="ev-location" type="text" placeholder="場所（住所・お店の名前など）" maxlength="300" autocomplete="off">
+        <div id="ev-map" class="map-preview" hidden>
+          <iframe id="ev-map-frame" title="地図" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+          <a id="ev-map-open" target="_blank" rel="noopener">Google マップで開く</a>
+        </div>
+      </div>
+      <div class="link-field">
+        <input id="ev-link" type="url" placeholder="URL（予約ページ・お店のサイトなど）" maxlength="1000" autocomplete="off" inputmode="url">
+        <a id="ev-link-open" class="link-open" target="_blank" rel="noopener" hidden>開く</a>
+      </div>
       <textarea id="ev-note" placeholder="メモ" maxlength="4000" rows="3"></textarea>
       <div id="ev-photos-section" class="photo-section" hidden></div>
       <p id="ev-recurring" class="note" hidden>繰り返し予定のうち、この回だけを変更・削除します。</p>

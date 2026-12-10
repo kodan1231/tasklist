@@ -32,8 +32,10 @@ export interface CalendarEvent {
   end: string; // 終日: 最終日（その日を含む）/ 時間指定: 終了日時
   location: string;
   note: string;
-  member: string | null; // メンバーのユーザー名、ALL、または Google 側で作られた予定なら null
+  // 誰の予定か（メンバーのユーザー名。ALL は全員）。Google 側で作られた予定なら空
+  members: string[];
   recurring: boolean; // 繰り返し予定の 1 回分か
+  link: string; // 登録した URL（予約ページなど）。なければ空
   url: string | null; // Google カレンダーで開く URL
 }
 
@@ -53,8 +55,9 @@ export interface EventInput {
   start: string;
   end: string;
   location: string;
+  link: string;
   note: string;
-  member: string;
+  members: string[]; // 1 人以上のメンバーのユーザー名
 }
 
 export interface Tag {

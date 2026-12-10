@@ -22,8 +22,10 @@ const SCOPES = [...CALENDAR_SCOPES, DRIVE_SCOPE];
 const STATE_TTL_MS = 10 * 60 * 1000;
 const PHOTO_FOLDER_NAME = "2人の予定 の写真";
 
-// 予定が「誰の予定か」を Google の予定に書き込むときのキー
+// 予定が「誰の予定か」を Google の予定に書き込むときのキー（ユーザー名をカンマ区切り。古い予定は ALL）
 const MEMBER_KEY = "tasklistMember";
+// 予定に登録した URL を書き込むキー
+const LINK_KEY = "tasklistLink";
 
 // メンバーの色 → Google カレンダーの予定の色（colorId）
 const GOOGLE_COLOR_ID: Record<string, string> = {
@@ -51,6 +53,7 @@ type GoogleEvent = {
   start: GoogleDateTime;
   end: GoogleDateTime;
   htmlLink?: string;
+  source?: { url: string; title: string };
   recurringEventId?: string;
   colorId?: string;
   attachments?: Attachment[];
@@ -337,8 +340,9 @@ export class GoogleCalendar {
       // Google の終日予定の終了日は「翌日」なので、アプリでは最終日にそろえる
       end: allDay ? addDays(g.end.date!, -1) : toLocal(g.end.dateTime!),
       location: g.location ?? "",
+      link: g.extendedProperties?.private?.[LINK_KEY] ?? g.source?.url ?? "",
       note: g.description ?? "",
-      member: g.extendedProperties?.private?.[MEMBER_KEY] ?? null,
+      members: (g.extendedProperties?.private?.[MEMBER_KEY] ?? "").split(",").filter(Boolean),
       recurring: Boolean(g.recurringEventId),
       url: g.htmlLink ?? null,
     };
@@ -367,6 +371,35 @@ export class GoogleCalendar {
     return items.filter((g) => g.status !== "cancelled" && g.start).map((g) => this.toEvent(g));
   }
 
+  // 文字で予定を探す（過去 5 年〜先 3 年。多すぎるときは件数を絞る）
+  async searchEvents(query: string): Promise<{ events: CalendarEvent[]; truncated: boolean }> {
+    const year = Number(toLocal(new Date().toISOString()).slice(0, 4));
+    const items: GoogleEvent[] = [];
+    let pageToken: string | undefined;
+    let pages = 0;
+    do {
+      const params = new URLSearchParams({
+        q: query,
+        timeMin: zonedMidnight(`${year - 5}-01-01`),
+        timeMax: zonedMidnight(`${year + 4}-01-01`),
+        singleEvents: "true",
+        orderBy: "startTime",
+        timeZone: TIME_ZONE,
+        maxResults: "250",
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const page = await this.call<{ items?: GoogleEvent[]; nextPageToken?: string }>(
+        "GET", `${this.eventsPath()}?${params}`,
+      );
+      items.push(...(page.items ?? []));
+      pageToken = page.nextPageToken;
+    } while (pageToken && ++pages < 4);
+    return {
+      events: items.filter((g) => g.status !== "cancelled" && g.start).map((g) => this.toEvent(g)),
+      truncated: Boolean(pageToken),
+    };
+  }
+
   private applyInput(g: Partial<GoogleEvent>, input: EventInput, memberColor: string | null) {
     g.summary = input.title;
     g.location = input.location;
@@ -375,9 +408,17 @@ export class GoogleCalendar {
     g.end = input.allDay ? { date: addDays(input.end, 1) } : { dateTime: `${input.end}:00`, timeZone: TIME_ZONE };
     g.extendedProperties = {
       ...g.extendedProperties,
-      private: { ...g.extendedProperties?.private, [MEMBER_KEY]: input.member },
+      private: { ...g.extendedProperties?.private, [MEMBER_KEY]: input.members.join(",") },
     };
-    // 個人の予定はその人の色、全員の予定は Google の既定色
+    // URL はアプリ用の項目と、Google の「作成元」（source）の両方に入れる
+    if (input.link) {
+      g.extendedProperties.private![LINK_KEY] = input.link;
+      g.source = { url: input.link, title: input.title };
+    } else {
+      delete g.extendedProperties.private![LINK_KEY];
+      delete g.source;
+    }
+    // 1 人の予定はその人の色、複数人の予定は Google の既定色
     if (memberColor) g.colorId = GOOGLE_COLOR_ID[memberColor];
     else delete g.colorId;
   }

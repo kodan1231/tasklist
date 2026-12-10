@@ -232,7 +232,6 @@ function isVisible(task) {
 }
 
 function render() {
-  $("#me").textContent = `${nameOf(state.me)} としてログイン中`;
   renderView();
   renderNewTaskForm();
   renderFilters();
@@ -398,16 +397,25 @@ async function loadEvents() {
     if (request === eventsRequest) {
       $("#cal-loading").hidden = true;
       renderCalendar();
+      if ($("#event-dialog").open) renderEventPhotos();
     }
   }
 }
 
-function showMonth(next) {
+// 月を切り替える。選択する日を指定しなければ、今日（その月にあれば）か 1 日を選ぶ
+function showMonth(next, day) {
   month = next;
+  selectedDay = day ?? (today().startsWith(next) ? today() : `${next}-01`);
   events = [];
+  photos = [];
   renderCalendar();
   loadEvents();
 }
+
+const shiftMonth = (ym, delta) => {
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 7);
+};
 
 // 予定がかかる最初の日と最後の日
 function eventSpan(ev) {
@@ -418,12 +426,32 @@ function eventSpan(ev) {
   return [start, end < start ? start : end];
 }
 
-const eventColor = (ev) => memberById(ev.member)?.color ?? "gray";
-const eventOwner = (ev) => (ev.member && ev.member !== ALL && memberById(ev.member) ? nameOf(ev.member) : "全員");
+// 予定のメンバー（ユーザー名）。古い「全員」の予定は全メンバー、Google 側で作られた予定は空
+function eventMembers(ev) {
+  if (ev.members.includes(ALL)) return state.members.map((m) => m.username);
+  return membersMeFirst().map((m) => m.username).filter((u) => ev.members.includes(u));
+}
+
+// 1 人の予定はその人の色、複数人・未設定の予定はグレー
+function eventColor(ev) {
+  const members = eventMembers(ev);
+  return members.length === 1 ? memberById(members[0]).color : "gray";
+}
+
+// 予定のメンバーを色付きの名前で並べる
+function eventOwners(ev) {
+  const members = eventMembers(ev);
+  return el("span", { className: "owners" },
+    ...(members.length
+      ? members.map((u) => el("span", { className: `chip tag c-${memberById(u).color}`, textContent: nameOf(u) }))
+      : [el("span", { className: "chip", textContent: "未設定" })]),
+  );
+}
 
 function eventVisible(ev) {
   if (calFilter === "all") return true;
-  return ev.member === calFilter || !memberById(ev.member);
+  const members = eventMembers(ev);
+  return members.length === 0 || members.includes(calFilter);
 }
 
 function taskVisibleOnCalendar(task) {
@@ -468,7 +496,7 @@ function renderCalendar() {
   $("#cal-title").textContent = `${y}年${m}月`;
 
   calFilter = setOptions($("#cal-filter"), [
-    ["all", "2人の予定"],
+    ["all", "すべて"],
     ...membersMeFirst().map((mem) => [mem.username, mem.username === state.me ? "自分の予定" : `${mem.name}の予定`]),
   ], calFilter);
 
@@ -525,7 +553,7 @@ function renderCalendar() {
 
 function selectDay(day) {
   selectedDay = day;
-  if (day.slice(0, 7) !== month) showMonth(day.slice(0, 7));
+  if (day.slice(0, 7) !== month) showMonth(day.slice(0, 7), day);
   else renderCalendar();
 }
 
@@ -542,9 +570,9 @@ function renderDayPanel(items = { events: [], tasks: [] }) {
       const li = el("li", { className: "day-event", tabIndex: 0 },
         el("span", { className: `dot c-${eventColor(ev)}` }),
         el("span", { className: "time", textContent: eventTimeLabel(ev, selectedDay) }),
-        el("span", { className: "title", textContent: ev.title }),
+        el("span", { className: "title" }, el("span", { textContent: ev.title }), eventExtras(ev)),
         count ? el("span", { className: "photo-count", textContent: `📷${count}` }) : "",
-        el("span", { className: `chip tag c-${eventColor(ev)}`, textContent: eventOwner(ev) }),
+        eventOwners(ev),
       );
       li.addEventListener("click", () => openEventDialog(ev));
       li.addEventListener("keydown", (e) => e.key === "Enter" && openEventDialog(ev));
@@ -567,14 +595,205 @@ function renderDayPanel(items = { events: [], tasks: [] }) {
   });
 }
 
-$("#cal-prev").addEventListener("click", () => {
-  const [y, m] = month.split("-").map(Number);
-  showMonth(new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 7));
+$("#cal-prev").addEventListener("click", () => showMonth(shiftMonth(month, -1)));
+$("#cal-next").addEventListener("click", () => showMonth(shiftMonth(month, 1)));
+
+// スマホではカレンダーを左右にスワイプして月を移動する
+let touchStart = null;
+$("#cal-grid").addEventListener("touchstart", (e) => {
+  const t = e.touches[0];
+  touchStart = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+$("#cal-grid").addEventListener("touchend", (e) => {
+  if (!touchStart) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchStart.x;
+  const dy = t.clientY - touchStart.y;
+  touchStart = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) showMonth(shiftMonth(month, dx < 0 ? 1 : -1));
 });
-$("#cal-next").addEventListener("click", () => {
-  const [y, m] = month.split("-").map(Number);
-  showMonth(new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7));
+
+// ---- 年月を選ぶ ----
+
+let pickerYear = 0;
+
+function renderMonthPicker() {
+  $("#mp-year").textContent = `${pickerYear}年`;
+  const now = today().slice(0, 7);
+  $("#mp-months").replaceChildren(
+    ...Array.from({ length: 12 }, (_, i) => {
+      const ym = `${pickerYear}-${String(i + 1).padStart(2, "0")}`;
+      const btn = el("button", {
+        type: "button",
+        textContent: `${i + 1}月`,
+        className: [ym === month && "current", ym === now && "this-month"].filter(Boolean).join(" "),
+      });
+      btn.addEventListener("click", () => {
+        closeMonthPicker();
+        if (ym !== month) showMonth(ym);
+      });
+      return btn;
+    }),
+  );
+}
+
+function openMonthPicker() {
+  pickerYear = Number(month.slice(0, 4));
+  renderMonthPicker();
+  $("#month-picker").hidden = false;
+  $("#cal-title").setAttribute("aria-expanded", "true");
+}
+
+function closeMonthPicker() {
+  $("#month-picker").hidden = true;
+  $("#cal-title").setAttribute("aria-expanded", "false");
+}
+
+$("#cal-title").addEventListener("click", () => ($("#month-picker").hidden ? openMonthPicker() : closeMonthPicker()));
+$("#mp-prev-year").addEventListener("click", () => { pickerYear--; renderMonthPicker(); });
+$("#mp-next-year").addEventListener("click", () => { pickerYear++; renderMonthPicker(); });
+document.addEventListener("click", (e) => {
+  if (!$("#month-picker").hidden && !e.target.closest(".month-picker-wrap")) closeMonthPicker();
 });
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#month-picker").hidden) closeMonthPicker();
+});
+
+// ---- 検索 ----
+
+let searchRequest = 0;
+
+const formatDate = (date) => `${date.slice(0, 4)}年${formatDay(date)}`;
+
+// 検索結果だけを閉じて、カレンダーに戻す
+function hideSearchResults() {
+  searchRequest++;
+  $("#search-results").hidden = true;
+  $("#calendar-main").hidden = false;
+}
+
+// 検索欄ごと閉じる
+function closeSearch() {
+  hideSearchResults();
+  $("#search-input").value = "";
+  $("#search-form").hidden = true;
+  $("#open-search").setAttribute("aria-expanded", "false");
+}
+
+// 虫眼鏡ボタンで検索欄を出す（検索はカレンダーの画面で行う）
+function openSearch() {
+  if (view !== "calendar") {
+    view = "calendar";
+    localStorage.setItem("view", view);
+    renderView();
+  }
+  $("#search-form").hidden = false;
+  $("#open-search").setAttribute("aria-expanded", "true");
+  $("#search-input").focus();
+}
+
+async function runSearch(query) {
+  const request = ++searchRequest;
+  $("#calendar-main").hidden = true;
+  closeMonthPicker();
+  $("#search-results").hidden = false;
+  $("#search-status").textContent = "検索中…";
+  $("#search-list").replaceChildren();
+
+  const lower = query.toLowerCase();
+  const tasks = state.tasks.filter((t) => t.title.toLowerCase().includes(lower));
+  let found = [];
+  let truncated = false;
+  let failed = null;
+  if (state.google.connected) {
+    try {
+      ({ events: found, truncated } = await api(`/search?q=${encodeURIComponent(query)}`));
+    } catch (e) {
+      failed = e;
+    }
+  }
+  if (request !== searchRequest) return;
+
+  // 今日以降は近い順、過去は新しい順に並べる
+  const now = today();
+  const items = [
+    ...found.filter(eventVisible).map((ev) => ({ kind: "event", date: ev.start.slice(0, 10), sortKey: ev.start, ev })),
+    ...tasks.map((task) => ({ kind: "task", date: task.due, sortKey: task.due ?? "", task })),
+  ];
+  const upcoming = items.filter((i) => i.date === null || i.date >= now)
+    .sort((a, b) => Number(a.date === null) - Number(b.date === null) || a.sortKey.localeCompare(b.sortKey));
+  const past = items.filter((i) => i.date !== null && i.date < now).sort((a, b) => b.sortKey.localeCompare(a.sortKey));
+
+  const row = (item) => {
+    const li = el("li", { tabIndex: 0 });
+    if (item.kind === "event") {
+      const ev = item.ev;
+      li.append(
+        el("span", { className: `dot c-${eventColor(ev)}` }),
+        el("span", { className: "when" },
+          el("span", { textContent: formatDate(item.date) }),
+          el("span", { className: "time", textContent: ev.allDay ? "終日" : ev.start.slice(11, 16) }),
+        ),
+        el("span", { className: "title", textContent: ev.title }),
+        eventOwners(ev),
+      );
+    } else {
+      const task = item.task;
+      li.className = isDoneFor(task, state.me) ? "done" : "";
+      li.append(
+        el("span", { className: "dot task-dot" }),
+        el("span", { className: "when" },
+          el("span", { textContent: task.due ? formatDate(task.due) : "期限なし" }),
+          el("span", { className: "time", textContent: "タスク" }),
+        ),
+        el("span", { className: "title", textContent: task.title }),
+        el("span", { className: "chip", textContent: nameOf(task.assignee) }),
+      );
+    }
+    const open = () => {
+      closeSearch();
+      if (item.kind === "event") {
+        selectDay(item.date);
+        openEventDialog(item.ev);
+      } else if (item.task.due) {
+        selectDay(item.task.due);
+      } else {
+        view = "tasks";
+        localStorage.setItem("view", view);
+        renderView();
+      }
+    };
+    li.addEventListener("click", open);
+    li.addEventListener("keydown", (e) => e.key === "Enter" && open());
+    return li;
+  };
+
+  const list = $("#search-list");
+  if (upcoming.length) list.append(el("li", { className: "group", textContent: "今日以降" }), ...upcoming.map(row));
+  if (past.length) list.append(el("li", { className: "group", textContent: "過去" }), ...past.map(row));
+
+  const notes = [];
+  if (failed) notes.push(`予定を検索できませんでした: ${failed.message}`);
+  else if (!state.google.connected) notes.push("Google カレンダーが未接続のため、タスクだけを検索しています。");
+  if (truncated) notes.push("見つかった予定が多いため、一部だけを表示しています。言葉を足して絞り込んでください。");
+  const total = upcoming.length + past.length;
+  $("#search-status").textContent = [total ? `${total} 件見つかりました` : "見つかりませんでした", ...notes].join("\n");
+}
+
+$("#search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const query = $("#search-input").value.trim();
+  if (query) runSearch(query);
+  else hideSearchResults();
+  $("#search-input").blur(); // スマホのキーボードを閉じる
+});
+$("#search-input").addEventListener("keydown", (e) => e.key === "Escape" && closeSearch());
+$("#search-input").addEventListener("input", (e) => {
+  // ×ボタンなどで空にしたら検索を閉じる
+  if (!e.target.value && !$("#search-results").hidden) hideSearchResults();
+});
+$("#search-clear").addEventListener("click", closeSearch);
+$("#open-search").addEventListener("click", () => ($("#search-form").hidden ? openSearch() : closeSearch()));
 $("#cal-today").addEventListener("click", () => selectDay(today()));
 $("#cal-filter").addEventListener("change", (e) => {
   calFilter = e.target.value;
@@ -615,11 +834,21 @@ function openEventDialog(ev, day = selectedDay) {
   $("#ev-end-date").value = ev ? ev.end.slice(0, 10) : day;
   $("#ev-start-time").value = ev && !ev.allDay ? ev.start.slice(11, 16) : "10:00";
   $("#ev-end-time").value = ev && !ev.allDay ? ev.end.slice(11, 16) : "11:00";
-  setOptions($("#ev-member"), [
-    ...membersMeFirst().map((m) => [m.username, m.username === state.me ? `${m.name}（自分）` : m.name]),
-    [ALL, "全員（2人の予定）"],
-  ], ev ? (memberById(ev.member) ? ev.member : ALL) : state.me);
+  // 新しい予定と、Google 側で作られた予定（未設定）は、ログインしている人を選んだ状態にする
+  const selected = ev ? eventMembers(ev) : [];
+  const checked = selected.length ? selected : [state.me];
+  $("#ev-members").replaceChildren(
+    ...membersMeFirst().map((m) =>
+      el("label", { className: `member-check c-${m.color}` },
+        el("input", { type: "checkbox", value: m.username, checked: checked.includes(m.username) }),
+        el("span", { textContent: m.username === state.me ? `${m.name}（自分）` : m.name }),
+      ),
+    ),
+  );
   $("#ev-location").value = ev?.location ?? "";
+  $("#ev-link").value = ev?.link ?? "";
+  updateMapPreview(true);
+  updateLinkOpen();
   $("#ev-note").value = ev?.note ?? "";
   $("#ev-recurring").hidden = !ev?.recurring;
   $("#ev-delete").hidden = !ev;
@@ -656,12 +885,17 @@ $("#event-form").addEventListener("submit", async (e) => {
     allDay,
     start: allDay ? $("#ev-start-date").value : `${$("#ev-start-date").value}T${$("#ev-start-time").value}`,
     end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${$("#ev-end-time").value}`,
-    member: $("#ev-member").value,
+    members: [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value),
     location: $("#ev-location").value,
+    link: $("#ev-link").value.trim(),
     note: $("#ev-note").value,
   };
   if (allDay ? body.end < body.start : body.end <= body.start) {
     $("#ev-error").textContent = "終了は開始より後にしてください";
+    return;
+  }
+  if (body.members.length === 0) {
+    $("#ev-error").textContent = "誰の予定かを 1 人以上選んでください";
     return;
   }
   try {
@@ -696,6 +930,74 @@ $("#ev-delete").addEventListener("click", async () => {
   } catch (err) {
     $("#ev-error").textContent = err.message;
   }
+});
+
+// ---- 場所（Google マップ）と URL ----
+
+const isUrl = (s) => /^https?:\/\/\S+$/i.test(s);
+
+// 場所が URL（Google マップの共有リンクなど）ならそのまま、そうでなければ検索して開く
+const mapsUrl = (place) =>
+  isUrl(place) ? place : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(place)}`;
+const mapsEmbedUrl = (place) => `https://maps.google.com/maps?q=${encodeURIComponent(place)}&z=15&hl=ja&output=embed`;
+
+// 一覧で予定の下に出す場所と URL（タップしても予定は開かず、地図やページを開く）
+function eventExtras(ev) {
+  const place = ev.location.trim();
+  const links = [];
+  if (place) links.push(el("a", { className: "extra", href: mapsUrl(place), target: "_blank", rel: "noopener", textContent: `📍 ${place}` }));
+  if (ev.link) {
+    let label = ev.link;
+    try { label = new URL(ev.link).hostname; } catch {}
+    links.push(el("a", { className: "extra", href: ev.link, target: "_blank", rel: "noopener", textContent: `🔗 ${label}` }));
+  }
+  if (!links.length) return "";
+  const box = el("span", { className: "extras" }, ...links);
+  box.addEventListener("click", (e) => e.stopPropagation());
+  return box;
+}
+
+let mapTimer = null;
+let mapShown = "";
+
+// 予定の画面の地図。入力が止まってから更新する
+function updateMapPreview(immediate = false) {
+  clearTimeout(mapTimer);
+  const run = () => {
+    const place = $("#ev-location").value.trim();
+    const box = $("#ev-map");
+    if (!place) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    $("#ev-map-open").href = mapsUrl(place);
+    // URL は地図に埋め込めないので、「開く」だけにする
+    const frame = $("#ev-map-frame");
+    frame.hidden = isUrl(place);
+    if (!isUrl(place) && mapShown !== place) {
+      mapShown = place;
+      frame.src = mapsEmbedUrl(place);
+    }
+  };
+  if (immediate) run();
+  else mapTimer = setTimeout(run, 700);
+}
+
+function updateLinkOpen() {
+  const link = $("#ev-link").value.trim();
+  $("#ev-link-open").hidden = !isUrl(link);
+  $("#ev-link-open").href = isUrl(link) ? link : "#";
+}
+
+$("#ev-location").addEventListener("input", () => updateMapPreview());
+$("#ev-location").addEventListener("change", () => updateMapPreview(true));
+$("#ev-link").addEventListener("input", updateLinkOpen);
+$("#event-dialog").addEventListener("close", () => {
+  // 閉じたら地図の読み込みを止める
+  clearTimeout(mapTimer);
+  mapShown = "";
+  $("#ev-map-frame").removeAttribute("src");
 });
 
 // ---- 写真（Google ドライブに保存） ----
