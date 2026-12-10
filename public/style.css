@@ -751,7 +751,9 @@ dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12p
 
 .google-account { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 8px; overflow-wrap: anywhere; }
 .google-calendar { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
-.settings-list select.member-color { color: var(--c); font-weight: 600; }
+.settings-list select.member-color, select.member-color { color: var(--c); font-weight: 600; }
+.shared-color-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 10px; font-size: 0.9rem; }
+.shared-color-row select { padding: 4px 6px; }
 
 @media (max-width: 480px) {
   main { padding: 8px 8px 24px; }

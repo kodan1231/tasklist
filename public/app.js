@@ -8,7 +8,7 @@ const COLORS = [
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
-let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], categories: [], google: { configured: false, connected: false } };
+let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], categories: [], sharedColor: null, google: { configured: false, connected: false } };
 let view = localStorage.getItem("view") === "tasks" ? "tasks" : "calendar";
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
@@ -448,12 +448,13 @@ function eventCategory(ev) {
   return category && members.length === 1 && category.member === members[0] ? category : null;
 }
 
-// 1 人の予定はその人（分類があれば分類）の色、複数人・未設定の予定はグレー
+// 1 人の予定はその人（分類があれば分類）の色、複数人の予定は「複数人の予定の色」、未設定はグレー
 function eventColor(ev) {
   const category = eventCategory(ev);
   if (category) return category.color;
   const members = eventMembers(ev);
-  return members.length === 1 ? memberById(members[0]).color : "gray";
+  if (members.length === 1) return memberById(members[0]).color;
+  return members.length > 1 ? state.sharedColor ?? "gray" : "gray";
 }
 
 // 予定のメンバーを色付きの名前で並べる
@@ -1085,16 +1086,36 @@ function openEventDialog(ev, day = selectedDay) {
 
 $("#ev-allday").addEventListener("change", syncAllDay);
 
-// 分類は、選んだ人が 1 人で、その人に分類があるときだけ選べる
+// 分類は 1 人の予定にだけ付く。分類を選ぶと「誰の予定」をその分類の人だけにする
+const checkedMembers = () => [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value);
+
 function renderCategoryField(value = $("#ev-category").value) {
-  const members = [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value);
-  const categories = members.length === 1 ? categoriesOf(members[0]) : [];
-  $("#ev-category-field").hidden = categories.length === 0;
-  setOptions($("#ev-category"), [["", "分類なし"], ...categories.map((c) => [c.id, c.name])], value);
-  $("#ev-category").className = `c-${categories.find((c) => c.id === $("#ev-category").value)?.color ?? memberById(members[0])?.color ?? "gray"}`;
+  $("#ev-category-field").hidden = state.categories.length === 0;
+  setOptions($("#ev-category"), [
+    ["", "分類なし"],
+    ...membersMeFirst().flatMap((m) =>
+      categoriesOf(m.username).map((c) => [c.id, `${m.username === state.me ? "自分" : m.name}・${c.name}`])),
+  ], value);
+  const members = checkedMembers();
+  const category = state.categories.find((c) => c.id === $("#ev-category").value);
+  $("#ev-category").className = `c-${category?.color ?? (members.length === 1 ? memberById(members[0])?.color : state.sharedColor) ?? "gray"}`;
 }
-$("#ev-members").addEventListener("change", () => renderCategoryField());
-$("#ev-category").addEventListener("change", () => renderCategoryField());
+
+$("#ev-category").addEventListener("change", () => {
+  const category = state.categories.find((c) => c.id === $("#ev-category").value);
+  if (category) {
+    for (const box of document.querySelectorAll("#ev-members input")) box.checked = box.value === category.member;
+  }
+  renderCategoryField();
+});
+
+// 「誰の予定」を変えて、分類の人だけの予定でなくなったら「分類なし」に戻す
+$("#ev-members").addEventListener("change", () => {
+  const category = state.categories.find((c) => c.id === $("#ev-category").value);
+  const members = checkedMembers();
+  const keep = category && members.length === 1 && members[0] === category.member;
+  renderCategoryField(keep ? category.id : "");
+});
 
 // 開始を後ろにずらしたら、終了も同じだけずらす
 let previousStart = null;
@@ -1118,7 +1139,7 @@ $("#event-form").addEventListener("submit", async (e) => {
     start: allDay ? $("#ev-start-date").value : `${$("#ev-start-date").value}T${$("#ev-start-time").value}`,
     end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${$("#ev-end-time").value}`,
     members: [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value),
-    category: $("#ev-category-field").hidden ? "" : $("#ev-category").value,
+    category: $("#ev-category").value,
     location: $("#ev-location").value,
     link: $("#ev-link").value.trim(),
     note: $("#ev-note").value,
@@ -1523,7 +1544,12 @@ function renderSettings() {
   }
   renderBirthdaySettings();
   renderCategorySettings();
+  const shared = $("#shared-color");
+  setOptions(shared, [["", "指定なし（グレー）"], ...COLORS], state.sharedColor ?? "");
+  shared.className = `member-color c-${state.sharedColor ?? "gray"}`;
 }
+
+$("#shared-color").addEventListener("change", (e) => mutate("/settings", "PATCH", { sharedColor: e.target.value || null }));
 
 // ---- 予定の分類の設定 ----
 

@@ -20,6 +20,7 @@ type MemberRow = {
 
 const SCHEMA_VERSION = 6;
 const MAX_PIN_FAILURES = 5;
+const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
 
 // 全データを 1 つの Durable Object（SQLite）に保存する
@@ -314,6 +315,19 @@ export class TaskStore extends DurableObject<Env> {
     this.sql.exec("DELETE FROM sessions WHERE username = ?", username);
     this.sql.exec("DELETE FROM categories WHERE member = ?", username);
     this.sql.exec("DELETE FROM members WHERE username = ?", username);
+  }
+
+  // ---- 複数人の予定の色 ----
+
+  // 2 人以上の予定の色（未設定なら null：アプリではグレー、Google では既定の色）
+  sharedColor(): string | null {
+    const row = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = ?", SHARED_COLOR_KEY).toArray()[0];
+    return row?.value ?? null;
+  }
+
+  setSharedColor(color: string | null) {
+    if (color === null) this.sql.exec("DELETE FROM meta WHERE key = ?", SHARED_COLOR_KEY);
+    else this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", SHARED_COLOR_KEY, color);
   }
 
   // ---- 予定の分類（メンバーごと） ----

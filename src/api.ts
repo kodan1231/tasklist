@@ -153,7 +153,7 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
 }
 
 // 予定の「誰の予定か」と分類を確かめ、Google の予定に付ける色を返す
-// 1 人だけの予定はその人の色（分類があれば分類の色）、複数人の予定は色なし（Google の既定色）
+// 1 人だけの予定はその人の色（分類があれば分類の色）、複数人の予定は「複数人の予定の色」（未設定なら Google の既定色）
 function memberColor(store: TaskStore, input: EventInput): string | null {
   const found = input.members.map((u) => store.member(u));
   if (found.some((m) => !m)) throw bad("メンバーがいません");
@@ -163,7 +163,7 @@ function memberColor(store: TaskStore, input: EventInput): string | null {
     if (found.length !== 1 || category.member !== found[0]!.username) throw bad("分類は、その人 1 人の予定にだけ付けられます");
     return category.color;
   }
-  return found.length === 1 ? found[0]!.color : null;
+  return found.length === 1 ? found[0]!.color : store.sharedColor();
 }
 
 const redirect = (location: string) => new Response(null, { status: 302, headers: { Location: location } });
@@ -262,6 +262,7 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
           tasks: store.tasks(),
           birthdays: store.birthdays.list(),
           categories: store.categories(),
+          sharedColor: store.sharedColor(),
           google: store.google.status(),
         });
       }
@@ -411,6 +412,14 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       }
       if (id !== undefined && method === "DELETE") {
         store.removeMember(id.toLowerCase(), me.username);
+        return noContent();
+      }
+      break;
+
+    case "settings":
+      if (id === undefined && method === "PATCH") {
+        const b = await readBody(req);
+        if ("sharedColor" in b) store.setSharedColor(b.sharedColor === null || b.sharedColor === "" ? null : parseColor(b.sharedColor));
         return noContent();
       }
       break;
