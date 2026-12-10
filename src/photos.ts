@@ -60,15 +60,14 @@ export class PhotoStore {
     return row;
   }
 
-  // 期間内の日付の写真と、指定した予定の写真
-  query(from: string, to: string, eventIds: string[]): Photo[] {
+  // 指定した予定の写真（写真は必ずどれかの予定に紐づく）
+  query(eventIds: string[]): Photo[] {
     return this.sql
       .exec<PhotoRow>(
         `SELECT * FROM photos
-         WHERE (event_id IS NULL AND day BETWEEN ? AND ?)
-            OR event_id IN (SELECT value FROM json_each(?))
+         WHERE event_id IN (SELECT value FROM json_each(?))
          ORDER BY created_at`,
-        from, to, JSON.stringify(eventIds),
+        JSON.stringify(eventIds),
       )
       .toArray()
       .map(toPhoto);
@@ -77,7 +76,7 @@ export class PhotoStore {
   async add(
     bytes: ArrayBuffer,
     contentType: string,
-    target: { eventId: string | null; day: string },
+    target: { eventId: string; day: string },
     uploadedBy: string,
   ): Promise<Photo> {
     const id = crypto.randomUUID();
@@ -101,15 +100,13 @@ export class PhotoStore {
       row.created_at,
     );
 
-    // 予定の写真は、Google カレンダーの予定にも添付する（失敗しても写真の保存は成功とする）
-    if (target.eventId) {
-      await this.google
-        .updateAttachments(target.eventId, (list) => [
-          ...list,
-          { fileUrl: file.url, fileId: file.id, title: name, mimeType: contentType },
-        ])
-        .catch((e) => console.warn("予定への添付に失敗", e));
-    }
+    // Google カレンダーの予定にも添付する（失敗しても写真の保存は成功とする）
+    await this.google
+      .updateAttachments(target.eventId, (list) => [
+        ...list,
+        { fileUrl: file.url, fileId: file.id, title: name, mimeType: contentType },
+      ])
+      .catch((e) => console.warn("予定への添付に失敗", e));
     return toPhoto(row);
   }
 

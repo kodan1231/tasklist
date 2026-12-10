@@ -527,7 +527,7 @@ function renderCalendar() {
     // 日付のマス（タップで日を選ぶ）
     for (const day of days) {
       const items = byDay.get(day) ?? { events: [], tasks: [] };
-      const photoCount = photoCountOnDay(day, items.events);
+      const photoCount = photoCountOnDay(items.events);
       const cell = el("button", {
         type: "button",
         className: [
@@ -735,10 +735,6 @@ function renderDayPanel(items = { events: [], tasks: [] }) {
   );
   if (list.children.length === 0) list.append(el("li", { className: "note", textContent: "予定・タスクはありません" }));
 
-  renderPhotoSection($("#day-photos-section"), photosForDay(selectedDay), {
-    title: "この日の写真",
-    onFiles: (files) => uploadPhotos(files, { day: selectedDay }, $("#day-photos-section")),
-  });
 }
 
 $("#cal-prev").addEventListener("click", () => { setSheet(false, false); showMonth(shiftMonth(month, -1)); });
@@ -1162,19 +1158,16 @@ let photos = [];
 let pendingFiles = []; // まだ保存していない新しい予定に付ける写真
 
 const photosForEvent = (eventId) => photos.filter((p) => p.eventId === eventId);
-const photosForDay = (day) => photos.filter((p) => p.eventId === null && p.day === day);
-const photoCountOnDay = (day, dayEvents) =>
-  photosForDay(day).length + dayEvents.reduce((n, ev) => n + photosForEvent(ev.id).length, 0);
+const photoCountOnDay = (dayEvents) => dayEvents.reduce((n, ev) => n + photosForEvent(ev.id).length, 0);
 
 async function loadPhotos(request = eventsRequest) {
   if (!state.google.photos) {
     photos = [];
     return;
   }
-  const { start, end } = gridRange();
   const list = await api("/photos/query", {
     method: "POST",
-    body: JSON.stringify({ from: start, to: end, eventIds: events.map((ev) => ev.id) }),
+    body: JSON.stringify({ eventIds: events.map((ev) => ev.id) }),
   });
   if (request === eventsRequest) photos = list;
 }
@@ -1221,8 +1214,7 @@ async function uploadPhotos(files, target, section) {
     try {
       const blob = await preparePhoto(file);
       if (blob.size > MAX_PHOTO_BYTES) throw new Error("10MB を超えています");
-      const params = new URLSearchParams({ day: target.day });
-      if (target.eventId) params.set("eventId", target.eventId);
+      const params = new URLSearchParams({ eventId: target.eventId, day: target.day });
       const res = await fetch(`/api/photos?${params}`, {
         method: "POST",
         headers: { "Content-Type": blob.type },

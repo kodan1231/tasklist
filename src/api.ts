@@ -282,15 +282,13 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       break;
 
     case "photos":
-      // 写真の一覧：期間内の日付の写真と、表示中の予定の写真
+      // 写真の一覧：表示中の予定の写真
       if (id === "query" && method === "POST") {
         const b = await readBody(req);
-        const from = parseDate(b.from, "from");
-        const to = parseDate(b.to, "to");
         if (!Array.isArray(b.eventIds) || !b.eventIds.every((s) => typeof s === "string") || b.eventIds.length > 5000) {
           throw bad("eventIds は文字列の配列です");
         }
-        return json(store.photos.query(from, to, b.eventIds as string[]));
+        return json(store.photos.query(b.eventIds as string[]));
       }
       if (id === undefined && method === "POST") {
         if (Number(req.headers.get("Content-Length")) > MAX_PHOTO_BYTES) {
@@ -298,8 +296,8 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
         }
         // 本体を読み切ってから検証する（読む前に応答すると接続が切れることがある）
         const bytes = await req.arrayBuffer();
-        const eventId = url.searchParams.get("eventId") || null;
-        if (eventId !== null && eventId.length > 1024) throw bad("eventId が正しくありません");
+        const eventId = url.searchParams.get("eventId") ?? "";
+        if (!eventId || eventId.length > 1024) throw bad("写真を付ける予定を指定してください");
         const day = parseDate(url.searchParams.get("day"), "day");
         if (bytes.byteLength === 0) throw bad("画像が空です");
         if (bytes.byteLength > MAX_PHOTO_BYTES) throw new HttpError(413, "画像は 10MB 以下にしてください");
