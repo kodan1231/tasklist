@@ -412,14 +412,31 @@ textarea {
 .cal-head button { padding: 4px 10px; white-space: nowrap; }
 .cal-head select { margin-left: auto; padding: 4px 8px; font-size: 0.85rem; }
 
+/* 週ごとの行。マスの上に予定の帯を重ねる */
 .cal-grid {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  display: flex;
+  flex-direction: column;
   background: var(--border);
   gap: 1px;
   border: 1px solid var(--border);
   border-radius: 8px;
   overflow: hidden;
+}
+.cal-weekdays, .cal-week, .cal-week-items {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  column-gap: 1px;
+}
+.cal-week { position: relative; }
+.cal-week-items {
+  --lane: 16px;
+  position: absolute;
+  top: 21px;
+  left: 0;
+  right: 0;
+  grid-auto-rows: var(--lane);
+  row-gap: 2px;
+  pointer-events: none; /* タップは下のマスに届ける */
 }
 .cal-weekday {
   background: var(--card);
@@ -437,7 +454,7 @@ textarea {
   align-items: stretch;
   gap: 2px;
   min-height: 84px;
-  padding: 3px;
+  padding: 3px 2px;
   border: none;
   border-radius: 0;
   background: var(--card);
@@ -456,25 +473,30 @@ textarea {
 .cal-cell.today .num { background: var(--accent); color: #fff; font-weight: 700; }
 .cal-cell.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
 
+/* TimeTree のように、省略記号を付けずマスの端まで文字を出す */
 .cal-item {
   display: block;
+  margin: 0 2px;
+  min-width: 0;
   font-size: 0.68rem;
-  line-height: 1.35;
-  padding: 0 3px;
+  line-height: var(--lane);
+  padding: 0 2px;
   border-radius: 3px;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
+  text-overflow: clip;
   color: var(--c, var(--text));
-  border-left: 3px solid var(--c, var(--muted));
+  background: color-mix(in srgb, var(--c, var(--muted)) 16%, transparent);
 }
-.cal-item.all-day {
-  border-left: none;
-  background: color-mix(in srgb, var(--c) 18%, transparent);
-}
-.cal-item.task { --c: var(--muted); border-left-style: dotted; }
-.cal-item.task.done { text-decoration: line-through; opacity: 0.6; }
-.cal-more { font-size: 0.68rem; color: var(--muted); padding: 0 3px; }
+/* 終日の予定は色の帯 */
+.cal-item.all-day { background: var(--c); color: #fff; font-weight: 600; }
+/* タスクは枠線だけ */
+.cal-item.task { --c: var(--muted); background: none; box-shadow: inset 0 0 0 1px var(--border); color: var(--text); }
+.cal-item.task.done { text-decoration: line-through; opacity: 0.5; }
+/* 前の週・次の週へ続く帯は、その側を角にして端までのばす */
+.cal-item.cont-left { margin-left: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.cal-item.cont-right { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.cal-more { font-size: 0.68rem; line-height: var(--lane); color: var(--muted); padding: 0 4px; }
 
 #day-panel {
   margin-top: 16px;
@@ -624,8 +646,10 @@ dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12p
 
 @media (max-width: 480px) {
   main { padding: 8px 8px 24px; }
-  .cal-cell { min-height: 64px; padding: 2px 1px; }
-  .cal-item { font-size: 0.6rem; padding: 0 2px; }
+  .cal-cell { min-height: 66px; padding: 2px 0; }
+  .cal-week-items { --lane: 14px; top: 19px; row-gap: 1px; }
+  .cal-item { margin: 0 1px; font-size: 0.62rem; padding: 0 1px; letter-spacing: -0.02em; border-radius: 2px; }
+  .cal-more { font-size: 0.6rem; padding: 0 2px; }
   .cal-head { gap: 4px; }
   #cal-title { min-width: 0; padding: 4px 6px; font-size: 1rem; }
   .search-list .when { min-width: 8em; }

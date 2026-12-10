@@ -510,49 +510,130 @@ function renderCalendar() {
   const byDay = itemsByDay(start, end);
   const now = today();
   const grid = $("#cal-grid");
-  grid.replaceChildren(...WEEKDAYS.map((w, i) => el("div", { className: `cal-weekday wd-${i}`, textContent: w })));
+  grid.replaceChildren(el("div", { className: "cal-weekdays" },
+    ...WEEKDAYS.map((w, i) => el("div", { className: `cal-weekday wd-${i}`, textContent: w }))));
 
-  for (let day = start; day <= end; day = addDays(day, 1)) {
-    const items = byDay.get(day) ?? { events: [], tasks: [] };
-    const chips = [
-      ...items.events.map((ev) => {
-        // マスには予定の内容だけを出す（時刻は日付をタップした一覧で見る）
-        return el("span", {
-          className: `cal-item c-${eventColor(ev)}${ev.allDay ? " all-day" : ""}`,
-          textContent: ev.title,
-          title: `${eventTimeLabel(ev, day)} ${ev.title}`,
-        });
-      }),
-      ...items.tasks.map((task) =>
-        el("span", { className: `cal-item task${isDoneFor(task, state.me) ? " done" : ""}`, textContent: `${isDoneFor(task, state.me) ? "☑" : "☐"} ${task.title}` }),
-      ),
-    ];
-    const MAX = 3;
-    const shown = chips.length > MAX ? [...chips.slice(0, MAX - 1), el("span", { className: "cal-more", textContent: `+${chips.length - MAX + 1}` })] : chips;
+  for (let weekStart = start; weekStart <= end; weekStart = addDays(weekStart, 7)) {
+    const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+    const week = el("div", { className: "cal-week" });
 
-    const cell = el("button", {
-      type: "button",
-      className: [
-        "cal-cell",
-        `wd-${weekday(day)}`,
-        day.slice(0, 7) !== month && "other-month",
-        day === now && "today",
-        day === selectedDay && "selected",
-      ].filter(Boolean).join(" "),
-    }, el("span", { className: "cell-head" },
-      el("span", { className: "num", textContent: Number(day.slice(8, 10)) }),
-      photoCountOnDay(day, items.events) > 0 ? el("span", { className: "cal-photo", textContent: "📷" }) : "",
-    ), ...shown);
-    const photoCount = photoCountOnDay(day, items.events);
-    cell.setAttribute(
-      "aria-label",
-      `${formatDay(day)} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
-    );
-    cell.addEventListener("click", () => selectDay(day));
-    cell.addEventListener("dblclick", () => openEventDialog(null, day));
-    grid.append(cell);
+    // 日付のマス（タップで日を選ぶ）
+    for (const day of days) {
+      const items = byDay.get(day) ?? { events: [], tasks: [] };
+      const photoCount = photoCountOnDay(day, items.events);
+      const cell = el("button", {
+        type: "button",
+        className: [
+          "cal-cell",
+          `wd-${weekday(day)}`,
+          day.slice(0, 7) !== month && "other-month",
+          day === now && "today",
+          day === selectedDay && "selected",
+        ].filter(Boolean).join(" "),
+      }, el("span", { className: "cell-head" },
+        el("span", { className: "num", textContent: Number(day.slice(8, 10)) }),
+        photoCount > 0 ? el("span", { className: "cal-photo", textContent: "📷" }) : "",
+      ));
+      cell.setAttribute(
+        "aria-label",
+        `${formatDay(day)} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
+      );
+      cell.addEventListener("click", () => selectDay(day));
+      cell.addEventListener("dblclick", () => openEventDialog(null, day));
+      week.append(cell);
+    }
+
+    week.append(renderWeekItems(days));
+    grid.append(week);
   }
   renderDayPanel(byDay.get(selectedDay));
+}
+
+const MAX_LANES = 3; // 1 日に見せる段の数（入りきらない分は「+N」）
+
+// 1 週間分の予定・タスクを段に並べる。複数日の予定は 1 本の帯にする
+function renderWeekItems(days) {
+  const first = days[0];
+  const last = days[6];
+  const col = (day) => days.indexOf(day);
+
+  // 週の中での区間 [from, to]（列番号）を持つ項目
+  const segments = [];
+  for (const ev of events.filter(eventVisible)) {
+    const [s, e] = eventSpan(ev);
+    if (e < first || s > last) continue;
+    segments.push({
+      kind: "event", ev,
+      from: col(s < first ? first : s), to: col(e > last ? last : e),
+      contLeft: s < first, contRight: e > last,
+      multi: s !== e,
+    });
+  }
+  for (const task of state.tasks.filter(taskVisibleOnCalendar)) {
+    if (task.due >= first && task.due <= last) segments.push({ kind: "task", task, from: col(task.due), to: col(task.due), multi: false });
+  }
+
+  // 長い予定ほど上の段に。同じ日の中は終日 → 時刻順 → タスク
+  const order = (x) => (x.kind === "task" ? 2 : x.ev.allDay ? 0 : 1);
+  segments.sort((a, b) =>
+    Number(b.multi) - Number(a.multi) || a.from - b.from || (b.to - b.from) - (a.to - a.from) ||
+    order(a) - order(b) || (a.ev?.start ?? "").localeCompare(b.ev?.start ?? ""));
+
+  // 空いている一番上の段に入れる
+  const lanes = [];
+  for (const seg of segments) {
+    let lane = 0;
+    while ((lanes[lane] ?? []).some((o) => o.from <= seg.to && seg.from <= o.to)) lane++;
+    (lanes[lane] ??= []).push(seg);
+    seg.lane = lane;
+  }
+
+  // 最後の段に入りきらない項目がある日は、最後の段に「+N」を出す
+  const overflow = days.map((_, c) => segments.filter((x) => x.from <= c && c <= x.to && x.lane >= MAX_LANES - 1).length);
+  const crowded = days.map((_, c) => segments.some((x) => x.from <= c && c <= x.to && x.lane >= MAX_LANES));
+
+  const box = el("div", { className: "cal-week-items" });
+  const place = (node, from, to, lane) => {
+    node.style.gridColumn = `${from + 1} / ${to + 2}`;
+    node.style.gridRow = String(lane + 1);
+    box.append(node);
+  };
+  const itemNode = (seg, contLeft, contRight) => {
+    if (seg.kind === "task") {
+      const done = isDoneFor(seg.task, state.me);
+      return el("span", { className: `cal-item task${done ? " done" : ""}`, textContent: seg.task.title });
+    }
+    const ev = seg.ev;
+    return el("span", {
+      className: [
+        "cal-item", `c-${eventColor(ev)}`,
+        (ev.allDay || seg.multi) && "all-day",
+        contLeft && "cont-left", contRight && "cont-right",
+      ].filter(Boolean).join(" "),
+      textContent: ev.title,
+      title: ev.allDay ? `終日 ${ev.title}` : `${ev.start.slice(11, 16)}〜 ${ev.title}`,
+    });
+  };
+
+  for (const seg of segments) {
+    if (seg.lane < MAX_LANES - 1) {
+      place(itemNode(seg, seg.contLeft, seg.contRight), seg.from, seg.to, seg.lane);
+    } else if (seg.lane === MAX_LANES - 1) {
+      // 最後の段は「+N」を出さない日の部分だけをつなげて描く
+      let c = seg.from;
+      while (c <= seg.to) {
+        if (crowded[c]) { c++; continue; }
+        let d = c;
+        while (d + 1 <= seg.to && !crowded[d + 1]) d++;
+        place(itemNode(seg, seg.contLeft || c > seg.from, seg.contRight || d < seg.to), c, d, seg.lane);
+        c = d + 1;
+      }
+    }
+  }
+  days.forEach((_, c) => {
+    if (crowded[c]) place(el("span", { className: "cal-more", textContent: `+${overflow[c]}` }), c, c, MAX_LANES - 1);
+  });
+  return box;
 }
 
 function selectDay(day) {
