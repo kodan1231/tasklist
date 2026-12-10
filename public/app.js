@@ -516,8 +516,12 @@ function renderCalendar() {
     const items = byDay.get(day) ?? { events: [], tasks: [] };
     const chips = [
       ...items.events.map((ev) => {
-        const time = ev.allDay || eventSpan(ev)[0] !== day ? "" : `${ev.start.slice(11, 16)} `;
-        return el("span", { className: `cal-item c-${eventColor(ev)}${ev.allDay ? " all-day" : ""}`, textContent: `${time}${ev.title}` });
+        // マスには予定の内容だけを出す（時刻は日付をタップした一覧で見る）
+        return el("span", {
+          className: `cal-item c-${eventColor(ev)}${ev.allDay ? " all-day" : ""}`,
+          textContent: ev.title,
+          title: `${eventTimeLabel(ev, day)} ${ev.title}`,
+        });
       }),
       ...items.tasks.map((task) =>
         el("span", { className: `cal-item task${isDoneFor(task, state.me) ? " done" : ""}`, textContent: `${isDoneFor(task, state.me) ? "☑" : "☐"} ${task.title}` }),
