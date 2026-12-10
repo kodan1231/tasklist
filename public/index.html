@@ -88,22 +88,30 @@
         <select id="cal-filter" aria-label="表示する人"></select>
       </div>
 
-      <div id="cal-grid" class="cal-grid"></div>
-      <p id="cal-loading" class="note" hidden>予定を読み込み中…</p>
+      <div class="cal-grid-wrap">
+        <div id="cal-grid" class="cal-grid"></div>
+        <p id="cal-loading" class="cal-loading" hidden>読み込み中…</p>
+      </div>
+      </div>
 
-      <section id="day-panel">
+      <!-- 日付をタップすると下から出るパネル（TimeTree の日表示のように） -->
+      <section id="day-panel" class="day-sheet" hidden aria-labelledby="day-title">
         <div class="day-head">
           <h3 id="day-title"></h3>
           <button id="add-event" type="button" class="primary">＋ 予定</button>
+          <button id="close-day" type="button" class="icon-button" aria-label="閉じる" title="閉じる">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+          </button>
         </div>
+        <div class="day-body">
         <ul id="day-items" class="day-items"></ul>
         <div id="day-photos-section" class="photo-section" hidden></div>
         <form id="day-task" class="add-form">
           <input id="day-task-title" type="text" placeholder="この日が期限のタスクを追加" maxlength="500" required autocomplete="off">
           <button type="submit">追加</button>
         </form>
+        </div>
       </section>
-      </div>
     </section>
 
     <section id="tasks-view" hidden>
@@ -132,7 +140,6 @@
     <ul id="tasks"></ul>
     <p id="empty" hidden>タスクはありません</p>
     </section>
-    <p class="site-links"><a href="/privacy">プライバシーポリシー</a> ・ <a href="/terms">利用規約</a></p>
   </main>
 
   <dialog id="photo-viewer" class="photo-viewer">
@@ -236,6 +243,7 @@
 
     <section>
       <button id="logout" type="button" class="logout">ログアウト</button>
+      <p class="site-links"><a href="/privacy" target="_blank">プライバシーポリシー</a> ・ <a href="/terms" target="_blank">利用規約</a></p>
     </section>
   </dialog>
 

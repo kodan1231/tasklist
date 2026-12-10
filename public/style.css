@@ -453,7 +453,7 @@ textarea {
   flex-direction: column;
   align-items: stretch;
   gap: 2px;
-  min-height: 84px;
+  min-height: 0;
   padding: 3px 2px;
   border: none;
   border-radius: 0;
@@ -498,16 +498,63 @@ textarea {
 .cal-item.cont-right { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .cal-more { font-size: 0.68rem; line-height: var(--lane); color: var(--muted); padding: 0 4px; }
 
-#day-panel {
-  margin-top: 16px;
-  padding: 12px;
+/* ---- カレンダーを画面の高さいっぱいに ---- */
+
+body.calendar-mode { overflow: hidden; }
+body.calendar-mode #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding-bottom: 8px; }
+body.calendar-mode #calendar-view,
+body.calendar-mode #calendar-main,
+.cal-grid-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+body.calendar-mode #search-results { flex: 1; min-height: 0; overflow-y: auto; }
+.cal-grid-wrap { position: relative; }
+.cal-grid { flex: 1; min-height: 0; }
+.cal-week { flex: 1 1 0; min-height: 0; }
+.cal-loading {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  margin: 0;
+  padding: 1px 8px;
+  font-size: 0.7rem;
+  color: var(--muted);
+  background: var(--card);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+/* ---- 日のパネル（下から出るシート） ---- */
+
+:root { --sheet-h: 46vh; }
+@supports (height: 1dvh) { :root { --sheet-h: 46dvh; } }
+body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
+
+.day-sheet {
+  position: fixed;
+  z-index: 30;
+  bottom: 0;
+  left: 50%;
+  width: min(680px, 100%);
+  height: var(--sheet-h);
+  display: flex;
+  flex-direction: column;
+  padding: 10px 16px calc(8px + env(safe-area-inset-bottom));
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-bottom: none;
+  border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 24px rgb(0 0 0 / 0.25);
+  transform: translateX(-50%);
+  animation: sheet-in 0.18s ease-out;
 }
-.day-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.day-head h3 { margin: 0; font-size: 1rem; }
-.day-head button { padding: 4px 12px; }
+@keyframes sheet-in {
+  from { transform: translate(-50%, 25%); opacity: 0.5; }
+  to { transform: translate(-50%, 0); opacity: 1; }
+}
+.day-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+.day-head { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.day-head h3 { margin: 0; font-size: 1rem; flex: 1; }
+.day-head .primary { padding: 4px 12px; }
 
 .day-items { list-style: none; margin: 0 0 10px; padding: 0; }
 .day-items li {
@@ -646,7 +693,8 @@ dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12p
 
 @media (max-width: 480px) {
   main { padding: 8px 8px 24px; }
-  .cal-cell { min-height: 66px; padding: 2px 0; }
+  .cal-cell { padding: 2px 0; }
+  .day-sheet { padding: 8px 10px calc(6px + env(safe-area-inset-bottom)); }
   .cal-week-items { --lane: 14px; top: 19px; row-gap: 1px; }
   .cal-item { margin: 0 1px; font-size: 0.62rem; padding: 0 1px; letter-spacing: -0.02em; border-radius: 2px; }
   .cal-more { font-size: 0.6rem; padding: 0 2px; }

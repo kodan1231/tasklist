@@ -243,6 +243,12 @@ function render() {
 function renderView() {
   $("#calendar-view").hidden = view !== "calendar";
   $("#tasks-view").hidden = view !== "tasks";
+  // カレンダーは画面の高さいっぱいに表示する（ページ全体はスクロールさせない）
+  const calendarMode = view === "calendar";
+  if (document.body.classList.contains("calendar-mode") !== calendarMode) {
+    document.body.classList.toggle("calendar-mode", calendarMode);
+    if (calendarMode) renderCalendar();
+  }
   for (const b of document.querySelectorAll("#tabs button")) {
     b.setAttribute("aria-selected", String(b.dataset.view === view));
   }
@@ -510,6 +516,7 @@ function renderCalendar() {
   const byDay = itemsByDay(start, end);
   const now = today();
   const grid = $("#cal-grid");
+  const maxLanes = lanesThatFit(grid);
   grid.replaceChildren(el("div", { className: "cal-weekdays" },
     ...WEEKDAYS.map((w, i) => el("div", { className: `cal-weekday wd-${i}`, textContent: w }))));
 
@@ -538,21 +545,32 @@ function renderCalendar() {
         "aria-label",
         `${formatDay(day)} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
       );
-      cell.addEventListener("click", () => selectDay(day));
+      // もう一度同じ日をタップしたらパネルを閉じる
+      cell.addEventListener("click", () => (day === selectedDay && sheetOpen ? closeSheet() : selectDay(day)));
       cell.addEventListener("dblclick", () => openEventDialog(null, day));
       week.append(cell);
     }
 
-    week.append(renderWeekItems(days));
+    week.append(renderWeekItems(days, maxLanes));
     grid.append(week);
   }
   renderDayPanel(byDay.get(selectedDay));
 }
 
-const MAX_LANES = 3; // 1 日に見せる段の数（入りきらない分は「+N」）
+// マスの高さに入る段の数（最後の段は「+N」に使うことがある）
+function lanesThatFit(grid) {
+  const mobile = matchMedia("(max-width: 480px)").matches;
+  const top = mobile ? 19 : 21; // 日付の数字の高さ
+  const lane = mobile ? 15 : 18; // 1 段の高さ（段の間を含む）
+  const height = grid.clientHeight;
+  if (!height) return 3;
+  const weekdays = grid.querySelector(".cal-weekdays")?.offsetHeight ?? 22;
+  const week = (height - weekdays - 7) / 6;
+  return Math.max(1, Math.min(8, Math.floor((week - top - 2) / lane)));
+}
 
 // 1 週間分の予定・タスクを段に並べる。複数日の予定は 1 本の帯にする
-function renderWeekItems(days) {
+function renderWeekItems(days, MAX_LANES) {
   const first = days[0];
   const last = days[6];
   const col = (day) => days.indexOf(day);
@@ -636,11 +654,54 @@ function renderWeekItems(days) {
   return box;
 }
 
-function selectDay(day) {
+// 日を選ぶ。open なら下からその日のパネルを出す
+function selectDay(day, open = true) {
   selectedDay = day;
+  if (open) setSheet(true, false);
   if (day.slice(0, 7) !== month) showMonth(day.slice(0, 7), day);
   else renderCalendar();
 }
+
+// ---- 日のパネル（下から出るシート） ----
+
+let sheetOpen = false;
+
+function setSheet(open, rerender = true) {
+  sheetOpen = open;
+  $("#day-panel").hidden = !open;
+  document.body.classList.toggle("sheet-open", open);
+  // パネルの分だけカレンダーが縮むので、段の数を計算し直す
+  if (rerender) renderCalendar();
+}
+
+const closeSheet = () => setSheet(false);
+
+$("#close-day").addEventListener("click", closeSheet);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && sheetOpen && !document.querySelector("dialog[open]")) closeSheet();
+});
+
+// パネルを左右にスワイプすると前日・翌日へ
+let sheetTouch = null;
+$("#day-panel").addEventListener("touchstart", (e) => {
+  const t = e.touches[0];
+  sheetTouch = e.touches.length === 1 ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+$("#day-panel").addEventListener("touchend", (e) => {
+  if (!sheetTouch) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - sheetTouch.x;
+  const dy = t.clientY - sheetTouch.y;
+  sheetTouch = null;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) selectDay(addDays(selectedDay, dx < 0 ? 1 : -1));
+});
+
+// 画面の大きさが変わったら、段の数を計算し直す
+let resizeTimer = null;
+addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => state.me && view === "calendar" && renderCalendar(), 150);
+});
 
 function renderDayPanel(items = { events: [], tasks: [] }) {
   $("#day-title").textContent = formatDay(selectedDay);
@@ -680,8 +741,8 @@ function renderDayPanel(items = { events: [], tasks: [] }) {
   });
 }
 
-$("#cal-prev").addEventListener("click", () => showMonth(shiftMonth(month, -1)));
-$("#cal-next").addEventListener("click", () => showMonth(shiftMonth(month, 1)));
+$("#cal-prev").addEventListener("click", () => { setSheet(false, false); showMonth(shiftMonth(month, -1)); });
+$("#cal-next").addEventListener("click", () => { setSheet(false, false); showMonth(shiftMonth(month, 1)); });
 
 // スマホではカレンダーを左右にスワイプして月を移動する
 let touchStart = null;
@@ -695,7 +756,10 @@ $("#cal-grid").addEventListener("touchend", (e) => {
   const dx = t.clientX - touchStart.x;
   const dy = t.clientY - touchStart.y;
   touchStart = null;
-  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) showMonth(shiftMonth(month, dx < 0 ? 1 : -1));
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    setSheet(false, false);
+    showMonth(shiftMonth(month, dx < 0 ? 1 : -1));
+  }
 });
 
 // ---- 年月を選ぶ ----
@@ -715,7 +779,10 @@ function renderMonthPicker() {
       });
       btn.addEventListener("click", () => {
         closeMonthPicker();
-        if (ym !== month) showMonth(ym);
+        if (ym !== month) {
+          setSheet(false, false);
+          showMonth(ym);
+        }
       });
       return btn;
     }),
@@ -879,7 +946,7 @@ $("#search-input").addEventListener("input", (e) => {
 });
 $("#search-clear").addEventListener("click", closeSearch);
 $("#open-search").addEventListener("click", () => ($("#search-form").hidden ? openSearch() : closeSearch()));
-$("#cal-today").addEventListener("click", () => selectDay(today()));
+$("#cal-today").addEventListener("click", () => selectDay(today(), false));
 $("#cal-filter").addEventListener("change", (e) => {
   calFilter = e.target.value;
   renderCalendar();
