@@ -8,7 +8,7 @@ const COLORS = [
 
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
-let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], google: { configured: false, connected: false } };
+let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], categories: [], google: { configured: false, connected: false } };
 let view = localStorage.getItem("view") === "tasks" ? "tasks" : "calendar";
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
@@ -360,7 +360,7 @@ function startEdit(span, task) {
 
 let month = today().slice(0, 7); // 表示中の月 "YYYY-MM"
 let selectedDay = today();
-let calFilter = "all"; // "all" | ユーザー名
+let calFilter = "all"; // "all" | ユーザー名 | "cat:分類 ID"
 let events = [];
 let eventsRequest = 0;
 
@@ -438,8 +438,20 @@ function eventMembers(ev) {
   return membersMeFirst().map((m) => m.username).filter((u) => ev.members.includes(u));
 }
 
-// 1 人の予定はその人の色、複数人・未設定の予定はグレー
+const categoriesOf = (username) => state.categories.filter((c) => c.member === username);
+
+// 予定の分類。1 人の予定で、その人の分類のときだけ有効（消した分類は分類なし扱い）
+function eventCategory(ev) {
+  if (!ev.category) return null;
+  const members = eventMembers(ev);
+  const category = state.categories.find((c) => c.id === ev.category);
+  return category && members.length === 1 && category.member === members[0] ? category : null;
+}
+
+// 1 人の予定はその人（分類があれば分類）の色、複数人・未設定の予定はグレー
 function eventColor(ev) {
+  const category = eventCategory(ev);
+  if (category) return category.color;
   const members = eventMembers(ev);
   return members.length === 1 ? memberById(members[0]).color : "gray";
 }
@@ -447,6 +459,11 @@ function eventColor(ev) {
 // 予定のメンバーを色付きの名前で並べる
 function eventOwners(ev) {
   const members = eventMembers(ev);
+  const category = eventCategory(ev);
+  if (category) {
+    return el("span", { className: "owners" },
+      el("span", { className: `chip tag c-${category.color}`, textContent: `${nameOf(category.member)}・${category.name}` }));
+  }
   return el("span", { className: "owners" },
     ...(members.length
       ? members.map((u) => el("span", { className: `chip tag c-${memberById(u).color}`, textContent: nameOf(u) }))
@@ -456,12 +473,13 @@ function eventOwners(ev) {
 
 function eventVisible(ev) {
   if (calFilter === "all") return true;
+  if (calFilter.startsWith("cat:")) return eventCategory(ev)?.id === calFilter.slice(4);
   const members = eventMembers(ev);
   return members.length === 0 || members.includes(calFilter);
 }
 
 function taskVisibleOnCalendar(task) {
-  if (task.due === null) return false;
+  if (task.due === null || calFilter.startsWith("cat:")) return false;
   return calFilter === "all" || task.assignee === calFilter || task.assignee === ALL;
 }
 
@@ -534,7 +552,14 @@ function renderCalendar() {
 
   calFilter = setOptions($("#cal-filter"), [
     ["all", "すべて"],
-    ...membersMeFirst().map((mem) => [mem.username, mem.username === state.me ? "自分の予定" : `${mem.name}の予定`]),
+    // 人ごとに「その人の予定すべて」と「分類ごと」を選べる
+    ...membersMeFirst().flatMap((mem) => {
+      const who = mem.username === state.me ? "自分" : mem.name;
+      return [
+        [mem.username, `${who}の予定`],
+        ...categoriesOf(mem.username).map((c) => [`cat:${c.id}`, `　${who}・${c.name}のみ`]),
+      ];
+    }),
   ], calFilter);
 
   const banner = $("#google-banner");
@@ -1040,6 +1065,7 @@ function openEventDialog(ev, day = selectedDay) {
       ),
     ),
   );
+  renderCategoryField(eventCategory(ev ?? { category: "" })?.id ?? "");
   $("#ev-location").value = ev?.location ?? "";
   $("#ev-link").value = ev?.link ?? "";
   updateMapPreview(true);
@@ -1058,6 +1084,17 @@ function openEventDialog(ev, day = selectedDay) {
 }
 
 $("#ev-allday").addEventListener("change", syncAllDay);
+
+// 分類は、選んだ人が 1 人で、その人に分類があるときだけ選べる
+function renderCategoryField(value = $("#ev-category").value) {
+  const members = [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value);
+  const categories = members.length === 1 ? categoriesOf(members[0]) : [];
+  $("#ev-category-field").hidden = categories.length === 0;
+  setOptions($("#ev-category"), [["", "分類なし"], ...categories.map((c) => [c.id, c.name])], value);
+  $("#ev-category").className = `c-${categories.find((c) => c.id === $("#ev-category").value)?.color ?? memberById(members[0])?.color ?? "gray"}`;
+}
+$("#ev-members").addEventListener("change", () => renderCategoryField());
+$("#ev-category").addEventListener("change", () => renderCategoryField());
 
 // 開始を後ろにずらしたら、終了も同じだけずらす
 let previousStart = null;
@@ -1081,6 +1118,7 @@ $("#event-form").addEventListener("submit", async (e) => {
     start: allDay ? $("#ev-start-date").value : `${$("#ev-start-date").value}T${$("#ev-start-time").value}`,
     end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${$("#ev-end-time").value}`,
     members: [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value),
+    category: $("#ev-category-field").hidden ? "" : $("#ev-category").value,
     location: $("#ev-location").value,
     link: $("#ev-link").value.trim(),
     note: $("#ev-note").value,
@@ -1484,7 +1522,45 @@ function renderSettings() {
     $("#tag-list").append(el("li", { className: "note", textContent: "タグはまだありません" }));
   }
   renderBirthdaySettings();
+  renderCategorySettings();
 }
+
+// ---- 予定の分類の設定 ----
+
+function renderCategorySettings() {
+  $("#category-list").replaceChildren(
+    ...membersMeFirst().flatMap((m) =>
+      categoriesOf(m.username).map((c) => {
+        const path = `/categories/${c.id}`;
+        const name = el("input", { type: "text", value: c.name, maxLength: 20, ariaLabel: "分類名" });
+        name.addEventListener("change", () => mutate(path, "PATCH", { name: name.value }));
+        const color = el("select", { ariaLabel: "色", className: `member-color c-${c.color}` });
+        setOptions(color, COLORS, c.color);
+        color.addEventListener("change", () => mutate(path, "PATCH", { color: color.value }));
+        const del = el("button", { type: "button", className: "delete", textContent: "×", title: "削除" });
+        del.addEventListener("click", () => {
+          if (confirm(`${m.name}の分類「${c.name}」を削除しますか？\nこの分類の予定は「分類なし」になります。`)) mutate(path, "DELETE");
+        });
+        return el("li", {}, el("span", { className: `chip tag c-${m.color}`, textContent: m.name }), name, color, del);
+      }),
+    ),
+  );
+  if (state.categories.length === 0) {
+    $("#category-list").append(el("li", { className: "note", textContent: "分類はまだありません" }));
+  }
+  setOptions($("#category-member"), membersMeFirst().map((m) => [m.username, m.name]), $("#category-member").value || state.me);
+}
+
+setOptions($("#category-color"), COLORS, "purple");
+$("#new-category").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const ok = await mutate("/categories", "POST", {
+    member: $("#category-member").value,
+    name: $("#category-name").value,
+    color: $("#category-color").value,
+  });
+  if (ok) $("#category-name").value = "";
+});
 
 // ---- 誕生日の設定 ----
 

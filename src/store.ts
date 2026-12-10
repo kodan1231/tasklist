@@ -5,7 +5,7 @@ import type { Env } from "./env";
 import { BirthdayStore } from "./birthdays";
 import { GoogleCalendar } from "./google";
 import { PhotoStore } from "./photos";
-import { ALL, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
+import { ALL, type Category, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
 
 type MemberCols = { username: string; name: string; color: string };
 type TaskRow = { id: string; title: string; due: string | null; assignee: string; created_at: number };
@@ -18,7 +18,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 const MAX_PIN_FAILURES = 5;
 const LOCK_MS = 15 * 60 * 1000;
 
@@ -129,6 +129,18 @@ export class TaskStore extends DurableObject<Env> {
     if (version < 5) {
       // v5: 誕生日を追加
       BirthdayStore.migrate(this.sql);
+    }
+    if (version < 6) {
+      // v6: メンバーごとの予定の分類（仕事・プライベートなど）を追加
+      this.sql.exec(`
+        CREATE TABLE categories (
+          id TEXT PRIMARY KEY,
+          member TEXT NOT NULL,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        )
+      `);
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
@@ -300,7 +312,54 @@ export class TaskStore extends DurableObject<Env> {
     this.sql.exec("UPDATE tasks SET assignee = ? WHERE assignee = ?", ALL, username);
     this.sql.exec("DELETE FROM completions WHERE member = ?", username);
     this.sql.exec("DELETE FROM sessions WHERE username = ?", username);
+    this.sql.exec("DELETE FROM categories WHERE member = ?", username);
     this.sql.exec("DELETE FROM members WHERE username = ?", username);
+  }
+
+  // ---- 予定の分類（メンバーごと） ----
+
+  categories(): Category[] {
+    return this.sql
+      .exec<{ id: string; member: string; name: string; color: string }>("SELECT id, member, name, color FROM categories ORDER BY created_at")
+      .toArray()
+      .map(({ id, member, name, color }) => ({ id, member, name, color }));
+  }
+
+  category(id: string): Category | null {
+    return this.categories().find((c) => c.id === id) ?? null;
+  }
+
+  private assertCategoryNameFree(member: string, name: string, exceptId?: string) {
+    if (this.categories().some((c) => c.member === member && c.id !== exceptId && c.name === name)) {
+      throw new HttpError(409, `分類「${name}」はすでにあります`);
+    }
+  }
+
+  addCategory(member: string, name: string, color: string): Category {
+    if (!this.member(member)) throw new HttpError(400, "メンバーがいません");
+    this.assertCategoryNameFree(member, name);
+    const category = { id: crypto.randomUUID(), member, name, color };
+    this.sql.exec(
+      "INSERT INTO categories (id, member, name, color, created_at) VALUES (?, ?, ?, ?, ?)",
+      category.id, member, name, color, Date.now(),
+    );
+    return category;
+  }
+
+  updateCategory(id: string, patch: { name?: string; color?: string }): Category {
+    const cur = this.category(id);
+    if (!cur) throw new HttpError(404, "分類が見つかりません");
+    if (patch.name !== undefined) this.assertCategoryNameFree(cur.member, patch.name, id);
+    const next = { ...cur, ...patch };
+    this.sql.exec("UPDATE categories SET name = ?, color = ? WHERE id = ?", next.name, next.color, id);
+    return next;
+  }
+
+  // 分類を消しても予定は残る（分類なしとして表示される）
+  removeCategory(id: string) {
+    if (this.sql.exec("DELETE FROM categories WHERE id = ?", id).rowsWritten === 0) {
+      throw new HttpError(404, "分類が見つかりません");
+    }
   }
 
   // ---- タグ ----

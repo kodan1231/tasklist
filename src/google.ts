@@ -26,6 +26,8 @@ const PHOTO_FOLDER_NAME = "2人の予定 の写真";
 const MEMBER_KEY = "tasklistMember";
 // 予定に登録した URL を書き込むキー
 const LINK_KEY = "tasklistLink";
+// 予定の分類 ID を書き込むキー
+const CATEGORY_KEY = "tasklistCategory";
 
 // メンバーの色 → Google カレンダーの予定の色（colorId）
 const GOOGLE_COLOR_ID: Record<string, string> = {
@@ -341,6 +343,7 @@ export class GoogleCalendar {
       end: allDay ? addDays(g.end.date!, -1) : toLocal(g.end.dateTime!),
       location: g.location ?? "",
       link: g.extendedProperties?.private?.[LINK_KEY] ?? g.source?.url ?? "",
+      category: g.extendedProperties?.private?.[CATEGORY_KEY] ?? "",
       note: g.description ?? "",
       members: (g.extendedProperties?.private?.[MEMBER_KEY] ?? "").split(",").filter(Boolean),
       recurring: Boolean(g.recurringEventId),
@@ -418,7 +421,9 @@ export class GoogleCalendar {
       delete g.extendedProperties.private![LINK_KEY];
       delete g.source;
     }
-    // 1 人の予定はその人の色、複数人の予定は Google の既定色
+    if (input.category) g.extendedProperties.private![CATEGORY_KEY] = input.category;
+    else delete g.extendedProperties.private![CATEGORY_KEY];
+    // 1 人の予定はその人（分類があれば分類）の色、複数人の予定は Google の既定色
     if (memberColor) g.colorId = GOOGLE_COLOR_ID[memberColor];
     else delete g.colorId;
   }

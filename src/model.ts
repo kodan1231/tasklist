@@ -36,6 +36,7 @@ export interface CalendarEvent {
   members: string[];
   recurring: boolean; // 繰り返し予定の 1 回分か
   link: string; // 登録した URL（予約ページなど）。なければ空
+  category: string; // 分類 ID（1 人の予定だけ。なければ空）
   url: string | null; // Google カレンダーで開く URL
 }
 
@@ -58,6 +59,15 @@ export interface EventInput {
   link: string;
   note: string;
   members: string[]; // 1 人以上のメンバーのユーザー名
+  category: string; // 分類 ID（なければ空）
+}
+
+// メンバーごとの予定の分類（例: あゆみの「仕事」）。分類した予定はこの色で表示する
+export interface Category {
+  id: string;
+  member: string; // ユーザー名
+  name: string;
+  color: string;
 }
 
 export interface Birthday {

@@ -175,6 +175,9 @@
         <legend>誰の予定（複数選べます）</legend>
         <div id="ev-members" class="member-checks"></div>
       </fieldset>
+      <label id="ev-category-field" class="category-field" hidden>分類
+        <select id="ev-category"></select>
+      </label>
       <div class="place-field">
         <input id="ev-location" type="text" placeholder="場所（住所・お店の名前など）" maxlength="300" autocomplete="off">
         <div id="ev-map" class="map-preview" hidden>
@@ -239,6 +242,18 @@
         <button type="submit">追加</button>
       </form>
       <p class="note">追加した人には、ユーザー名と最初の PIN を伝えてください。ログイン後に自分で PIN を変更できます。</p>
+    </section>
+
+    <section>
+      <h3>予定の分類</h3>
+      <ul id="category-list" class="settings-list"></ul>
+      <form id="new-category" class="add-form">
+        <select id="category-member" aria-label="誰の分類"></select>
+        <input id="category-name" type="text" placeholder="分類名（例: 仕事）" maxlength="20" required>
+        <select id="category-color" aria-label="色"></select>
+        <button type="submit">追加</button>
+      </form>
+      <p class="note">1 人の予定を「仕事」などに分けて色を変えられます。分類なしの予定はその人の色で表示されます。カレンダー右上の選択で「○○の予定」（すべて）か「○○・仕事のみ」に絞れます。</p>
     </section>
 
     <section>
