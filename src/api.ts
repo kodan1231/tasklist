@@ -162,6 +162,15 @@ async function readBody(req: Request): Promise<Record<string, unknown>> {
   throw bad("リクエストの形式が正しくありません");
 }
 
+// 分類のメンバーごとの色 { ユーザー名: 色 | null }（null はその人の色に戻す）
+function parseCategoryColors(v: unknown): Record<string, string | null> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) throw bad("分類の色の形式が正しくありません");
+  return Object.fromEntries(Object.entries(v).map(([member, color]) => [
+    member.toLowerCase(),
+    color === null || color === "" ? null : parseColor(color),
+  ]));
+}
+
 // 予定の「誰の予定か」と分類を確かめ、Google の予定に付ける色を返す
 // 1 人だけの予定はその人の色（分類があれば分類の色）、複数人の予定は「複数人の予定の色」（未設定なら Google の既定色）
 function memberColor(store: TaskStore, input: EventInput): string | null {
@@ -170,8 +179,8 @@ function memberColor(store: TaskStore, input: EventInput): string | null {
   if (input.category) {
     const category = store.category(input.category);
     if (!category) throw bad("分類が見つかりません");
-    if (found.length !== 1 || category.member !== found[0]!.username) throw bad("分類は、その人 1 人の予定にだけ付けられます");
-    return category.color;
+    if (found.length !== 1) throw bad("分類は、1 人の予定にだけ付けられます");
+    return category.colors[found[0]!.username] ?? found[0]!.color;
   }
   return found.length === 1 ? found[0]!.color : store.sharedColor();
 }
@@ -437,14 +446,13 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
     case "categories":
       if (id === undefined && method === "POST") {
         const b = await readBody(req);
-        if (typeof b.member !== "string") throw bad("誰の分類かを選んでください");
-        return json(store.addCategory(b.member.toLowerCase(), parseText(b.name, "分類名", 20), parseColor(b.color ?? "gray")), 201);
+        return json(store.addCategory(parseText(b.name, "分類名", 20), parseCategoryColors(b.colors ?? {})), 201);
       }
       if (id !== undefined && method === "PATCH") {
         const b = await readBody(req);
-        const patch: { name?: string; color?: string } = {};
+        const patch: { name?: string; colors?: Record<string, string | null> } = {};
         if ("name" in b) patch.name = parseText(b.name, "分類名", 20);
-        if ("color" in b) patch.color = parseColor(b.color);
+        if ("colors" in b) patch.colors = parseCategoryColors(b.colors);
         return json(store.updateCategory(id, patch));
       }
       if (id !== undefined && method === "DELETE") {

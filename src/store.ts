@@ -18,7 +18,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -142,6 +142,29 @@ export class TaskStore extends DurableObject<Env> {
           created_at INTEGER NOT NULL
         )
       `);
+    }
+    if (version < 7) {
+      // v7: 分類を全員共通にし、色はメンバーごとに持つ。同じ名前の分類は 1 つにまとめる
+      this.sql.exec(`
+        CREATE TABLE category_colors (
+          category_id TEXT NOT NULL,
+          member TEXT NOT NULL,
+          color TEXT NOT NULL,
+          PRIMARY KEY (category_id, member)
+        )
+      `);
+      const old = this.sql
+        .exec<{ id: string; member: string; name: string; color: string }>("SELECT id, member, name, color FROM categories ORDER BY created_at")
+        .toArray();
+      const keep = new Map<string, string>();
+      for (const c of old) {
+        const target = keep.get(c.name) ?? c.id;
+        keep.set(c.name, target);
+        this.sql.exec("INSERT OR IGNORE INTO category_colors (category_id, member, color) VALUES (?, ?, ?)", target, c.member, c.color);
+        if (target !== c.id) this.sql.exec("DELETE FROM categories WHERE id = ?", c.id);
+      }
+      this.sql.exec("ALTER TABLE categories DROP COLUMN member");
+      this.sql.exec("ALTER TABLE categories DROP COLUMN color");
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
@@ -313,7 +336,7 @@ export class TaskStore extends DurableObject<Env> {
     this.sql.exec("UPDATE tasks SET assignee = ? WHERE assignee = ?", ALL, username);
     this.sql.exec("DELETE FROM completions WHERE member = ?", username);
     this.sql.exec("DELETE FROM sessions WHERE username = ?", username);
-    this.sql.exec("DELETE FROM categories WHERE member = ?", username);
+    this.sql.exec("DELETE FROM category_colors WHERE member = ?", username);
     this.sql.exec("DELETE FROM members WHERE username = ?", username);
   }
 
@@ -330,50 +353,71 @@ export class TaskStore extends DurableObject<Env> {
     else this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", SHARED_COLOR_KEY, color);
   }
 
-  // ---- 予定の分類（メンバーごと） ----
+  // ---- 予定の分類（全員共通。色はメンバーごと） ----
 
   categories(): Category[] {
+    const colors = this.sql
+      .exec<{ category_id: string; member: string; color: string }>("SELECT category_id, member, color FROM category_colors")
+      .toArray();
     return this.sql
-      .exec<{ id: string; member: string; name: string; color: string }>("SELECT id, member, name, color FROM categories ORDER BY created_at")
+      .exec<{ id: string; name: string }>("SELECT id, name FROM categories ORDER BY created_at")
       .toArray()
-      .map(({ id, member, name, color }) => ({ id, member, name, color }));
+      .map(({ id, name }) => ({
+        id,
+        name,
+        colors: Object.fromEntries(colors.filter((c) => c.category_id === id).map((c) => [c.member, c.color])),
+      }));
   }
 
   category(id: string): Category | null {
     return this.categories().find((c) => c.id === id) ?? null;
   }
 
-  private assertCategoryNameFree(member: string, name: string, exceptId?: string) {
-    if (this.categories().some((c) => c.member === member && c.id !== exceptId && c.name === name)) {
+  private assertCategoryNameFree(name: string, exceptId?: string) {
+    if (name === "予定") throw new HttpError(400, "「予定」は分類のない予定の名前なので使えません");
+    if (this.categories().some((c) => c.id !== exceptId && c.name === name)) {
       throw new HttpError(409, `分類「${name}」はすでにあります`);
     }
   }
 
-  addCategory(member: string, name: string, color: string): Category {
-    if (!this.member(member)) throw new HttpError(400, "メンバーがいません");
-    this.assertCategoryNameFree(member, name);
-    const category = { id: crypto.randomUUID(), member, name, color };
-    this.sql.exec(
-      "INSERT INTO categories (id, member, name, color, created_at) VALUES (?, ?, ?, ?, ?)",
-      category.id, member, name, color, Date.now(),
-    );
-    return category;
+  private assertMembers(colors: Record<string, string | null>) {
+    if (Object.keys(colors).some((m) => !this.member(m))) throw new HttpError(400, "メンバーがいません");
   }
 
-  updateCategory(id: string, patch: { name?: string; color?: string }): Category {
-    const cur = this.category(id);
-    if (!cur) throw new HttpError(404, "分類が見つかりません");
-    if (patch.name !== undefined) this.assertCategoryNameFree(cur.member, patch.name, id);
-    const next = { ...cur, ...patch };
-    this.sql.exec("UPDATE categories SET name = ?, color = ? WHERE id = ?", next.name, next.color, id);
-    return next;
+  private setCategoryColors(id: string, colors: Record<string, string | null>) {
+    for (const [member, color] of Object.entries(colors)) {
+      if (color === null) this.sql.exec("DELETE FROM category_colors WHERE category_id = ? AND member = ?", id, member);
+      else this.sql.exec("INSERT OR REPLACE INTO category_colors (category_id, member, color) VALUES (?, ?, ?)", id, member, color);
+    }
   }
 
-  // 分類を消しても予定は残る（分類なしとして表示される）
+  addCategory(name: string, colors: Record<string, string | null>): Category {
+    this.assertCategoryNameFree(name);
+    this.assertMembers(colors);
+    const id = crypto.randomUUID();
+    this.sql.exec("INSERT INTO categories (id, name, created_at) VALUES (?, ?, ?)", id, name, Date.now());
+    this.setCategoryColors(id, colors);
+    return this.category(id)!;
+  }
+
+  // colors はメンバーごとの色（null でその人の色に戻す）。書いていないメンバーはそのまま
+  updateCategory(id: string, patch: { name?: string; colors?: Record<string, string | null> }): Category {
+    if (!this.category(id)) throw new HttpError(404, "分類が見つかりません");
+    if (patch.colors) this.assertMembers(patch.colors);
+    if (patch.name !== undefined) {
+      this.assertCategoryNameFree(patch.name, id);
+      this.sql.exec("UPDATE categories SET name = ? WHERE id = ?", patch.name, id);
+    }
+    if (patch.colors) this.setCategoryColors(id, patch.colors);
+    return this.category(id)!;
+  }
+
+  // 分類を消しても予定は残る（「予定」として表示される）
   removeCategory(id: string) {
     if (this.sql.exec("DELETE FROM categories WHERE id = ?", id).rowsWritten === 0) {
       throw new HttpError(404, "分類が見つかりません");
     }
+    this.sql.exec("DELETE FROM category_colors WHERE category_id = ?", id);
   }
 
   // ---- タグ ----

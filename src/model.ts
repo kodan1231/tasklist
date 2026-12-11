@@ -37,7 +37,7 @@ export interface CalendarEvent {
   recurring: boolean; // 繰り返し予定の 1 回分か
   yearly: boolean; // 毎年の予定（記念日など）か
   link: string; // 登録した URL（予約ページなど）。なければ空
-  category: string; // 分類 ID（1 人の予定だけ。なければ空）
+  category: string; // 分類 ID（1 人の予定だけ。なければ空＝「予定」）
   url: string | null; // Google カレンダーで開く URL
 }
 
@@ -64,12 +64,12 @@ export interface EventInput {
   recurrence?: string[]; // 繰り返し（RRULE / EXDATE の行）。指定したときだけ設定する
 }
 
-// メンバーごとの予定の分類（例: あゆみの「仕事」）。分類した予定はこの色で表示する
+// 全員共通の予定の分類（例:「仕事」）。分類のない予定は「予定」。
+// 1 人の予定にだけ付けられ、色はメンバーごとに決める（未設定ならその人の色）
 export interface Category {
   id: string;
-  member: string; // ユーザー名
   name: string;
-  color: string;
+  colors: Record<string, string>; // ユーザー名 → 色
 }
 
 export interface Birthday {

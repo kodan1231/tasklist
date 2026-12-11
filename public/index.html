@@ -85,7 +85,10 @@
         </div>
         <button id="cal-next" type="button" aria-label="次の月">›</button>
         <button id="cal-today" type="button">今日</button>
-        <select id="cal-filter" aria-label="表示する人"></select>
+        <div class="cal-filters">
+          <select id="cal-filter" aria-label="誰の予定"></select>
+          <select id="cal-cat-filter" aria-label="分類"></select>
+        </div>
       </div>
 
       <div class="cal-grid-wrap">
@@ -256,12 +259,10 @@
       <h3>予定の分類</h3>
       <ul id="category-list" class="settings-list"></ul>
       <form id="new-category" class="add-form">
-        <select id="category-member" aria-label="誰の分類"></select>
         <input id="category-name" type="text" placeholder="分類名（例: 仕事）" maxlength="20" required>
-        <select id="category-color" aria-label="色"></select>
         <button type="submit">追加</button>
       </form>
-      <p class="note">1 人の予定を「仕事」などに分けて色を変えられます。分類なしの予定はその人の色で表示されます。カレンダー右上の選択で「○○の予定」（すべて）か「○○・仕事のみ」に絞れます。</p>
+      <p class="note">分類は全員共通です。1 人の予定に「仕事」などの分類を付けると、その人ごとに決めた色で表示されます。分類のない予定は「予定」として、その人の色で表示されます。カレンダー右上で「誰」と「分類」を組み合わせて絞り込めます。</p>
     </section>
 
     <section>

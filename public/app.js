@@ -360,7 +360,8 @@ function startEdit(span, task) {
 
 let month = today().slice(0, 7); // 表示中の月 "YYYY-MM"
 let selectedDay = today();
-let calFilter = "all"; // "all" | ユーザー名 | "cat:分類 ID"
+let calFilter = "all"; // 誰: "all" | SHARED_FILTER | ユーザー名 | YEARLY_FILTER
+let calCatFilter = "all"; // 分類: "all" | NO_CATEGORY | 分類 ID
 let events = [];
 let eventsRequest = 0;
 
@@ -438,21 +439,21 @@ function eventMembers(ev) {
   return membersMeFirst().map((m) => m.username).filter((u) => ev.members.includes(u));
 }
 
-const categoriesOf = (username) => state.categories.filter((c) => c.member === username);
+// 分類のその人の色（決めていなければその人の色）
+const categoryColor = (category, username) => category.colors[username] ?? memberById(username)?.color ?? "gray";
 
-// 予定の分類。1 人の予定で、その人の分類のときだけ有効（消した分類は分類なし扱い）
+// 予定の分類。1 人の予定のときだけ有効（消した分類は分類なし＝「予定」扱い）
 function eventCategory(ev) {
   if (!ev.category) return null;
-  const members = eventMembers(ev);
   const category = state.categories.find((c) => c.id === ev.category);
-  return category && members.length === 1 && category.member === members[0] ? category : null;
+  return category && eventMembers(ev).length === 1 ? category : null;
 }
 
-// 1 人の予定はその人（分類があれば分類）の色、複数人の予定は「複数人の予定の色」、未設定はグレー
+// 1 人の予定はその人（分類があれば分類のその人の色）の色、複数人の予定は「複数人の予定の色」、未設定はグレー
 function eventColor(ev) {
   const category = eventCategory(ev);
-  if (category) return category.color;
   const members = eventMembers(ev);
+  if (category) return categoryColor(category, members[0]);
   if (members.length === 1) return memberById(members[0]).color;
   return members.length > 1 ? state.sharedColor ?? "gray" : "gray";
 }
@@ -463,7 +464,7 @@ function eventOwners(ev) {
   const category = eventCategory(ev);
   if (category) {
     return el("span", { className: "owners" },
-      el("span", { className: `chip tag c-${category.color}`, textContent: `${nameOf(category.member)}・${category.name}` }));
+      el("span", { className: `chip tag c-${categoryColor(category, members[0])}`, textContent: `${nameOf(members[0])}・${category.name}` }));
   }
   return el("span", { className: "owners" },
     ...(members.length
@@ -475,20 +476,26 @@ function eventOwners(ev) {
 const SHARED_FILTER = "only:shared"; // 2 人（複数人）の予定だけ
 const YEARLY_FILTER = "only:yearly"; // 誕生日と毎年の予定（記念日）だけ
 
+const NO_CATEGORY = "none"; // 分類の絞り込みの「予定」（分類なし）
+
+// 「誰」の絞り込みと「分類」の絞り込みの両方に合う予定だけ出す
 function eventVisible(ev) {
+  if (calFilter === YEARLY_FILTER) return ev.yearly;
+  if (calCatFilter !== "all" && (eventCategory(ev)?.id ?? NO_CATEGORY) !== calCatFilter) return false;
   if (calFilter === "all") return true;
   if (calFilter === SHARED_FILTER) return eventMembers(ev).length >= 2;
-  if (calFilter === YEARLY_FILTER) return ev.yearly;
-  if (calFilter.startsWith("cat:")) return eventCategory(ev)?.id === calFilter.slice(4);
   const members = eventMembers(ev);
   return members.length === 0 || members.includes(calFilter);
 }
 
+// タスクと誕生日は、分類で絞り込んでいないときだけ出す（誕生日は「誕生日・記念日」でも出す）
 function taskVisibleOnCalendar(task) {
-  if (task.due === null || calFilter.startsWith("cat:") || calFilter === YEARLY_FILTER) return false;
+  if (task.due === null || calCatFilter !== "all" || calFilter === YEARLY_FILTER) return false;
   if (calFilter === SHARED_FILTER) return task.assignee === ALL;
   return calFilter === "all" || task.assignee === calFilter || task.assignee === ALL;
 }
+
+const birthdaysVisible = () => calFilter === YEARLY_FILTER || calCatFilter === "all";
 
 // ---- 誕生日 ----
 
@@ -503,6 +510,7 @@ function birthdayIn(b, year) {
 // 期間内にある、表示する誕生日 [{ birthday, date }]
 function birthdaysBetween(start, end) {
   const list = [];
+  if (!birthdaysVisible()) return list;
   for (const b of state.birthdays.filter((b) => b.visible)) {
     for (let y = Number(start.slice(0, 4)); y <= Number(end.slice(0, 4)); y++) {
       const date = birthdayIn(b, y);
@@ -560,13 +568,18 @@ function renderCalendar() {
   calFilter = setOptions($("#cal-filter"), [
     ["all", "すべて"],
     [SHARED_FILTER, state.members.length === 2 ? "2人の予定" : "複数人の予定"],
-    // 人ごとに「その人の予定すべて」と「分類ごと」を選べる
-    ...membersMeFirst().flatMap((mem) => [
-      [mem.username, `${mem.name}の予定`],
-      ...categoriesOf(mem.username).map((c) => [`cat:${c.id}`, `　${mem.name}・${c.name}のみ`]),
-    ]),
+    ...membersMeFirst().map((mem) => [mem.username, `${mem.name}の予定`]),
     [YEARLY_FILTER, "誕生日・記念日"],
   ], calFilter);
+  const catFilter = $("#cal-cat-filter");
+  calCatFilter = setOptions(catFilter, [
+    ["all", "すべての分類"],
+    [NO_CATEGORY, "予定"],
+    ...state.categories.map((c) => [c.id, c.name]),
+  ], calCatFilter);
+  // 分類がないとき・「誕生日・記念日」のときは分類の選択は使わない
+  catFilter.hidden = state.categories.length === 0;
+  catFilter.disabled = calFilter === YEARLY_FILTER;
 
   const banner = $("#google-banner");
   banner.hidden = state.google.connected;
@@ -1028,6 +1041,10 @@ $("#cal-filter").addEventListener("change", (e) => {
   calFilter = e.target.value;
   renderCalendar();
 });
+$("#cal-cat-filter").addEventListener("change", (e) => {
+  calCatFilter = e.target.value;
+  renderCalendar();
+});
 $("#add-event").addEventListener("click", () => openEventDialog(null, selectedDay));
 
 $("#day-task").addEventListener("submit", async (e) => {
@@ -1098,36 +1115,24 @@ function openEventDialog(ev, day = selectedDay) {
 
 $("#ev-allday").addEventListener("change", syncAllDay);
 
-// 分類は 1 人の予定にだけ付く。分類を選ぶと「誰の予定」をその分類の人だけにする
+// 分類は 1 人の予定にだけ付く。「誰の予定」が 1 人のときだけ選べる
 const checkedMembers = () => [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value);
 
 function renderCategoryField(value = $("#ev-category").value) {
-  $("#ev-category-field").hidden = state.categories.length === 0;
-  setOptions($("#ev-category"), [
-    ["", "分類なし"],
-    ...membersMeFirst().flatMap((m) =>
-      categoriesOf(m.username).map((c) => [c.id, `${m.username === state.me ? "自分" : m.name}・${c.name}`])),
-  ], value);
   const members = checkedMembers();
+  const single = members.length === 1;
+  $("#ev-category-field").hidden = state.categories.length === 0 || !single;
+  setOptions($("#ev-category"), [
+    ["", "予定"],
+    ...state.categories.map((c) => [c.id, c.name]),
+  ], single ? value : "");
   const category = state.categories.find((c) => c.id === $("#ev-category").value);
-  $("#ev-category").className = `c-${category?.color ?? (members.length === 1 ? memberById(members[0])?.color : state.sharedColor) ?? "gray"}`;
+  const color = single ? (category ? categoryColor(category, members[0]) : memberById(members[0])?.color) : state.sharedColor;
+  $("#ev-category").className = `c-${color ?? "gray"}`;
 }
 
-$("#ev-category").addEventListener("change", () => {
-  const category = state.categories.find((c) => c.id === $("#ev-category").value);
-  if (category) {
-    for (const box of document.querySelectorAll("#ev-members input")) box.checked = box.value === category.member;
-  }
-  renderCategoryField();
-});
-
-// 「誰の予定」を変えて、分類の人だけの予定でなくなったら「分類なし」に戻す
-$("#ev-members").addEventListener("change", () => {
-  const category = state.categories.find((c) => c.id === $("#ev-category").value);
-  const members = checkedMembers();
-  const keep = category && members.length === 1 && members[0] === category.member;
-  renderCategoryField(keep ? category.id : "");
-});
+$("#ev-category").addEventListener("change", () => renderCategoryField());
+$("#ev-members").addEventListener("change", () => renderCategoryField());
 
 // 開始を後ろにずらしたら、終了も同じだけずらす
 let previousStart = null;
@@ -1602,38 +1607,36 @@ $("#shared-color").addEventListener("change", (e) => mutate("/settings", "PATCH"
 
 // ---- 予定の分類の設定 ----
 
+// 分類ごとに名前と、メンバーごとの色（「その人の色」なら分類なしと同じ色）
 function renderCategorySettings() {
   $("#category-list").replaceChildren(
-    ...membersMeFirst().flatMap((m) =>
-      categoriesOf(m.username).map((c) => {
-        const path = `/categories/${c.id}`;
-        const name = el("input", { type: "text", value: c.name, maxLength: 20, ariaLabel: "分類名" });
-        name.addEventListener("change", () => mutate(path, "PATCH", { name: name.value }));
-        const color = el("select", { ariaLabel: "色", className: `member-color c-${c.color}` });
-        setOptions(color, COLORS, c.color);
-        color.addEventListener("change", () => mutate(path, "PATCH", { color: color.value }));
-        const del = el("button", { type: "button", className: "delete", textContent: "×", title: "削除" });
-        del.addEventListener("click", () => {
-          if (confirm(`${m.name}の分類「${c.name}」を削除しますか？\nこの分類の予定は「分類なし」になります。`)) mutate(path, "DELETE");
-        });
-        return el("li", {}, el("span", { className: `chip tag c-${m.color}`, textContent: m.name }), name, color, del);
-      }),
-    ),
+    ...state.categories.map((c) => {
+      const path = `/categories/${c.id}`;
+      const name = el("input", { type: "text", value: c.name, maxLength: 20, ariaLabel: "分類名" });
+      name.addEventListener("change", () => mutate(path, "PATCH", { name: name.value }));
+      const del = el("button", { type: "button", className: "delete", textContent: "×", title: "削除" });
+      del.addEventListener("click", () => {
+        if (confirm(`分類「${c.name}」を削除しますか？\nこの分類の予定は「予定」になります。`)) mutate(path, "DELETE");
+      });
+      const colors = membersMeFirst().map((m) => {
+        const color = el("select", { ariaLabel: `${m.name}の${c.name}の色`, className: `member-color c-${categoryColor(c, m.username)}` });
+        setOptions(color, [["", "その人の色"], ...COLORS], c.colors[m.username] ?? "");
+        color.addEventListener("change", () => mutate(path, "PATCH", { colors: { [m.username]: color.value || null } }));
+        return el("div", { className: "category-color" }, el("span", { className: `chip tag c-${m.color}`, textContent: m.name }), color);
+      });
+      return el("li", { className: "category-item" },
+        el("div", { className: "category-head" }, name, del),
+        el("div", { className: "category-colors" }, ...colors));
+    }),
   );
   if (state.categories.length === 0) {
     $("#category-list").append(el("li", { className: "note", textContent: "分類はまだありません" }));
   }
-  setOptions($("#category-member"), membersMeFirst().map((m) => [m.username, m.name]), $("#category-member").value || state.me);
 }
 
-setOptions($("#category-color"), COLORS, "purple");
 $("#new-category").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const ok = await mutate("/categories", "POST", {
-    member: $("#category-member").value,
-    name: $("#category-name").value,
-    color: $("#category-color").value,
-  });
+  const ok = await mutate("/categories", "POST", { name: $("#category-name").value });
   if (ok) $("#category-name").value = "";
 });
 

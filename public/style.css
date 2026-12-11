@@ -468,7 +468,15 @@ textarea {
 .search-list li.done .title { text-decoration: line-through; color: var(--muted); }
 #search-status { white-space: pre-line; }
 .cal-head button { padding: 4px 10px; white-space: nowrap; }
-.cal-head select { margin-left: auto; padding: 4px 8px; font-size: 0.85rem; }
+.cal-filters { margin-left: auto; display: flex; gap: 4px; min-width: 0; }
+.cal-head select { padding: 4px 8px; font-size: 0.85rem; }
+
+/* 予定の分類の設定：分類名の下に、メンバーごとの色 */
+.settings-list li.category-item { flex-direction: column; align-items: stretch; gap: 6px; }
+.category-head { display: flex; gap: 8px; align-items: center; }
+.category-head input { flex: 1; min-width: 0; }
+.category-colors { display: flex; flex-wrap: wrap; gap: 6px 12px; padding-left: 4px; }
+.category-color { display: flex; align-items: center; gap: 6px; }
 
 /* 週ごとの行。マスの上に予定の帯を重ねる */
 .cal-grid {
@@ -768,5 +776,8 @@ dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12p
   .cal-head { gap: 4px; }
   #cal-title { min-width: 0; padding: 4px 6px; font-size: 1rem; }
   .search-list .when { min-width: 8em; }
-  .cal-head select { max-width: 8.5em; }
+  /* 絞り込みの選択は 2 つあるので、狭い画面では下の行に並べる */
+  .cal-head { flex-wrap: wrap; }
+  .cal-filters { flex-basis: 100%; }
+  .cal-filters select { flex: 1; min-width: 0; }
 }
