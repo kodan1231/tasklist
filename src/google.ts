@@ -28,6 +28,10 @@ const MEMBER_KEY = "tasklistMember";
 const LINK_KEY = "tasklistLink";
 // 予定の分類 ID を書き込むキー
 const CATEGORY_KEY = "tasklistCategory";
+// 毎年の繰り返し予定の印。一覧（singleEvents）の 1 回分には繰り返しの規則が来ないので、
+// 親の予定に書いておき、1 回分にも引き継がれるようにする
+const YEARLY_KEY = "tasklistYearly";
+const isYearly = (recurrence: string[]) => recurrence.some((r) => /^RRULE[;:].*FREQ=YEARLY/.test(r));
 
 // メンバーの色 → Google カレンダーの予定の色（colorId）
 const GOOGLE_COLOR_ID: Record<string, string> = {
@@ -351,6 +355,7 @@ export class GoogleCalendar {
       note: g.description ?? "",
       members: (g.extendedProperties?.private?.[MEMBER_KEY] ?? "").split(",").filter(Boolean),
       recurring: Boolean(g.recurringEventId),
+      yearly: g.extendedProperties?.private?.[YEARLY_KEY] === "1" || isYearly(g.recurrence ?? []),
       url: g.htmlLink ?? null,
     };
   }
@@ -426,6 +431,10 @@ export class GoogleCalendar {
     } else {
       delete g.extendedProperties.private![LINK_KEY];
       delete g.source;
+    }
+    if (input.recurrence?.length) {
+      if (isYearly(input.recurrence)) g.extendedProperties.private![YEARLY_KEY] = "1";
+      else delete g.extendedProperties.private![YEARLY_KEY];
     }
     if (input.category) g.extendedProperties.private![CATEGORY_KEY] = input.category;
     else delete g.extendedProperties.private![CATEGORY_KEY];

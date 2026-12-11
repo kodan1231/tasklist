@@ -35,6 +35,7 @@ export interface CalendarEvent {
   // 誰の予定か（メンバーのユーザー名。ALL は全員）。Google 側で作られた予定なら空
   members: string[];
   recurring: boolean; // 繰り返し予定の 1 回分か
+  yearly: boolean; // 毎年の予定（記念日など）か
   link: string; // 登録した URL（予約ページなど）。なければ空
   category: string; // 分類 ID（1 人の予定だけ。なければ空）
   url: string | null; // Google カレンダーで開く URL

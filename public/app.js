@@ -472,15 +472,21 @@ function eventOwners(ev) {
   );
 }
 
+const SHARED_FILTER = "only:shared"; // 2 人（複数人）の予定だけ
+const YEARLY_FILTER = "only:yearly"; // 誕生日と毎年の予定（記念日）だけ
+
 function eventVisible(ev) {
   if (calFilter === "all") return true;
+  if (calFilter === SHARED_FILTER) return eventMembers(ev).length >= 2;
+  if (calFilter === YEARLY_FILTER) return ev.yearly;
   if (calFilter.startsWith("cat:")) return eventCategory(ev)?.id === calFilter.slice(4);
   const members = eventMembers(ev);
   return members.length === 0 || members.includes(calFilter);
 }
 
 function taskVisibleOnCalendar(task) {
-  if (task.due === null || calFilter.startsWith("cat:")) return false;
+  if (task.due === null || calFilter.startsWith("cat:") || calFilter === YEARLY_FILTER) return false;
+  if (calFilter === SHARED_FILTER) return task.assignee === ALL;
   return calFilter === "all" || task.assignee === calFilter || task.assignee === ALL;
 }
 
@@ -553,14 +559,13 @@ function renderCalendar() {
 
   calFilter = setOptions($("#cal-filter"), [
     ["all", "すべて"],
+    [SHARED_FILTER, state.members.length === 2 ? "2人の予定" : "複数人の予定"],
     // 人ごとに「その人の予定すべて」と「分類ごと」を選べる
-    ...membersMeFirst().flatMap((mem) => {
-      const who = mem.username === state.me ? "自分" : mem.name;
-      return [
-        [mem.username, `${who}の予定`],
-        ...categoriesOf(mem.username).map((c) => [`cat:${c.id}`, `　${who}・${c.name}のみ`]),
-      ];
-    }),
+    ...membersMeFirst().flatMap((mem) => [
+      [mem.username, `${mem.name}の予定`],
+      ...categoriesOf(mem.username).map((c) => [`cat:${c.id}`, `　${mem.name}・${c.name}のみ`]),
+    ]),
+    [YEARLY_FILTER, "誕生日・記念日"],
   ], calFilter);
 
   const banner = $("#google-banner");
