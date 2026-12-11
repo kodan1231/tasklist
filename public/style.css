@@ -711,7 +711,9 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .event-form .when { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .event-form .when input, .event-form .when select { min-width: 0; padding-left: 8px; padding-right: 6px; }
 .event-form .when input[type="date"] { flex: 1 1 8em; }
-.event-form .when select.time-select { flex: 1 0 5.6em; }
+.event-form .when .time-pick { flex: 1 0 6.4em; display: flex; align-items: center; gap: 2px; min-width: 0; }
+.event-form .when .time-pick[hidden] { display: none; }
+.event-form .when .time-pick select { flex: 1 1 0; padding-left: 6px; padding-right: 2px; }
 #ev-error:empty { display: none; }
 .repeat-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .repeat-field select { flex: 1 1 9em; min-width: 0; }

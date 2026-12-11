@@ -1064,23 +1064,28 @@ $("#day-task").addEventListener("submit", async (e) => {
 
 let editingEvent = null;
 
-// 時刻は 5 分刻みの選択（スマホではホイールで選べる）。
-// 5 分刻みでない時刻の予定（Google 側で作ったものなど）は、その時刻も選択肢に足す
-const TIMES = Array.from({ length: 24 * 12 }, (_, i) =>
-  `${String(Math.floor(i / 12)).padStart(2, "0")}:${String((i % 12) * 5).padStart(2, "0")}`);
+// 時刻は「時」と「分（5 分刻み）」を別々に選ぶ（スマホではそれぞれホイールで選べる）。
+// 5 分刻みでない時刻の予定（Google 側で作ったものなど）は、その分も選択肢に足す
+const pad2 = (n) => String(n).padStart(2, "0");
+const HOURS = Array.from({ length: 24 }, (_, i) => pad2(i));
+const MINUTES = Array.from({ length: 12 }, (_, i) => pad2(i * 5));
 
-function setTimeSelect(select, value) {
-  const times = TIMES.includes(value) ? TIMES : [...TIMES, value].sort();
-  select.replaceChildren(...times.map((t) => el("option", { value: t, textContent: t })));
-  select.value = value;
+function setTimeSelect(pick, value) {
+  const [h, m] = value.split(":");
+  const minutes = MINUTES.includes(m) ? MINUTES : [...MINUTES, m].sort();
+  const hour = pick.querySelector(".hour");
+  const minute = pick.querySelector(".minute");
+  hour.replaceChildren(...HOURS.map((t) => el("option", { value: t, textContent: t })));
+  minute.replaceChildren(...minutes.map((t) => el("option", { value: t, textContent: t })));
+  hour.value = h;
+  minute.value = m;
 }
+
+const timeValue = (pick) => `${pick.querySelector(".hour").value}:${pick.querySelector(".minute").value}`;
 
 function syncAllDay() {
   const allDay = $("#ev-allday").checked;
-  for (const id of ["#ev-start-time", "#ev-end-time"]) {
-    $(id).hidden = allDay;
-    $(id).required = !allDay;
-  }
+  for (const id of ["#ev-start-time", "#ev-end-time"]) $(id).hidden = allDay;
 }
 
 function openEventDialog(ev, day = selectedDay) {
@@ -1096,6 +1101,7 @@ function openEventDialog(ev, day = selectedDay) {
   $("#ev-end-date").value = ev ? ev.end.slice(0, 10) : day;
   setTimeSelect($("#ev-start-time"), ev && !ev.allDay ? ev.start.slice(11, 16) : "10:00");
   setTimeSelect($("#ev-end-time"), ev && !ev.allDay ? ev.end.slice(11, 16) : "11:00");
+  rememberStart();
   // 新しい予定と、Google 側で作られた予定（未設定）は、ログインしている人を選んだ状態にする
   const selected = ev ? eventMembers(ev) : [];
   const checked = selected.length ? selected : [state.me];
@@ -1153,19 +1159,32 @@ function renderCategoryField(value = $("#ev-category").value) {
 $("#ev-category").addEventListener("change", () => renderCategoryField());
 $("#ev-members").addEventListener("change", () => renderCategoryField());
 
-// 開始を後ろにずらしたら、終了も同じだけずらす
+// 開始（日付・時・分）を動かしたら、予定の長さを保ったまま終了も同じだけ動かす
 let previousStart = null;
-$("#ev-start-date").addEventListener("focus", (e) => (previousStart = e.target.value));
-$("#ev-start-date").addEventListener("change", (e) => {
-  const end = $("#ev-end-date");
-  if (previousStart && end.value && e.target.value) {
-    const shift = (Date.parse(e.target.value) - Date.parse(previousStart)) / 86400000;
-    end.value = addDays(end.value, shift);
+// "YYYY-MM-DD" と "HH:MM" を分に（夏時間の影響を受けないよう UTC で数える）
+const toMinutes = (date, time) => Date.parse(`${date}T${time}:00Z`) / 60000;
+const startMinutes = () => toMinutes($("#ev-start-date").value, timeValue($("#ev-start-time")));
+const rememberStart = () => (previousStart = $("#ev-start-date").value ? startMinutes() : null);
+
+function shiftEnd() {
+  const endDate = $("#ev-end-date");
+  if (!$("#ev-start-date").value) return;
+  const start = startMinutes();
+  if (previousStart !== null && endDate.value) {
+    const end = toMinutes(endDate.value, timeValue($("#ev-end-time"))) + (start - previousStart);
+    const iso = new Date(end * 60000).toISOString();
+    endDate.value = iso.slice(0, 10);
+    setTimeSelect($("#ev-end-time"), iso.slice(11, 16));
   }
-  if (end.value < e.target.value) end.value = e.target.value;
-  previousStart = e.target.value;
+  if (endDate.value < $("#ev-start-date").value) endDate.value = $("#ev-start-date").value;
+  rememberStart();
+}
+
+$("#ev-start-date").addEventListener("change", () => {
+  shiftEnd();
   renderRepeatOptions();
 });
+$("#ev-start-time").addEventListener("change", shiftEnd);
 
 // ---- 繰り返し ----
 
@@ -1204,8 +1223,8 @@ $("#event-form").addEventListener("submit", async (e) => {
   const body = {
     title: $("#ev-title").value,
     allDay,
-    start: allDay ? $("#ev-start-date").value : `${$("#ev-start-date").value}T${$("#ev-start-time").value}`,
-    end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${$("#ev-end-time").value}`,
+    start: allDay ? $("#ev-start-date").value : `${$("#ev-start-date").value}T${timeValue($("#ev-start-time"))}`,
+    end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${timeValue($("#ev-end-time"))}`,
     members: [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value),
     category: $("#ev-category").value,
     ...(!$("#ev-repeat-field").hidden && $("#ev-repeat").value ? { recurrence: [recurrenceRule(allDay)] } : {}),

@@ -177,12 +177,12 @@
       <div class="when-range">
         <div class="when">
           <input id="ev-start-date" type="date" required aria-label="開始日">
-          <select id="ev-start-time" class="time-select" aria-label="開始時刻"></select>
+          <span id="ev-start-time" class="time-pick"><select class="hour" aria-label="開始時刻（時）"></select><span aria-hidden="true">:</span><select class="minute" aria-label="開始時刻（分）"></select></span>
         </div>
         <span class="range-sep" aria-hidden="true">〜</span>
         <div class="when">
           <input id="ev-end-date" type="date" required aria-label="終了日">
-          <select id="ev-end-time" class="time-select" aria-label="終了時刻"></select>
+          <span id="ev-end-time" class="time-pick"><select class="hour" aria-label="終了時刻（時）"></select><span aria-hidden="true">:</span><select class="minute" aria-label="終了時刻（分）"></select></span>
         </div>
       </div>
       <fieldset class="member-field">
