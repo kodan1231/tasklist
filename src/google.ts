@@ -177,9 +177,9 @@ export class GoogleCalendar {
       configured: this.configured,
       connected: c !== null,
       photos: c !== null && hasPhotosScopes(c),
-      // ヘッダーのアイコンは Google フォトのトップを開く
+      // ヘッダーのアイコンは Google フォトの「アルバム」の一覧を開く
       albumUrl: c && (c.album_id || this.sql.exec("SELECT 1 FROM photo_albums LIMIT 1").toArray().length)
-        ? "https://photos.google.com/"
+        ? "https://photos.google.com/albums"
         : null,
       account: c?.account ?? null,
       calendarId: c?.calendar_id ?? null,
