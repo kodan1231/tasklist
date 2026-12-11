@@ -19,6 +19,7 @@ export interface GoogleStatus {
   configured: boolean; // サーバーに OAuth クライアントが設定されているか
   connected: boolean;
   photos: boolean; // 写真用に Google ドライブへのアクセスが許可されているか
+  photoFolderUrl: string | null; // 写真を保存している Google ドライブのフォルダ（最初の写真を上げるまでは null）
   account: string | null;
   calendarId: string | null;
   calendarName: string | null;

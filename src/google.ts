@@ -143,6 +143,7 @@ export class GoogleCalendar {
       configured: this.configured,
       connected: c !== null,
       photos: c !== null && c.scopes.split(" ").includes(DRIVE_SCOPE),
+      photoFolderUrl: c?.photo_folder_id ? `https://drive.google.com/drive/folders/${encodeURIComponent(c.photo_folder_id)}` : null,
       account: c?.account ?? null,
       calendarId: c?.calendar_id ?? null,
       calendarName: c?.calendar_name ?? null,

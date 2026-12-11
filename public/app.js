@@ -233,6 +233,10 @@ function isVisible(task) {
 
 function render() {
   renderView();
+  // 写真フォルダ（Google ドライブ）へのリンク。写真を 1 枚でも上げてフォルダができてから出す
+  const drive = $("#open-drive");
+  drive.hidden = !state.google.photoFolderUrl;
+  drive.href = state.google.photoFolderUrl ?? "#";
   renderNewTaskForm();
   renderFilters();
   renderTasks();
