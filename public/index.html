@@ -171,6 +171,10 @@
         <input id="ev-end-date" type="date" required>
         <input id="ev-end-time" type="time" step="300">
       </div>
+      <div id="ev-repeat-field" class="repeat-field">
+        <select id="ev-repeat" aria-label="繰り返し"></select>
+        <label id="ev-until-wrap" class="until" hidden>終了日<input id="ev-until" type="date" aria-label="繰り返しの終了日（空なら終わりなし）"></label>
+      </div>
       <fieldset class="member-field">
         <legend>誰の予定（複数選べます）</legend>
         <div id="ev-members" class="member-checks"></div>

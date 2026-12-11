@@ -58,6 +58,7 @@ type GoogleEvent = {
   source?: { url: string; title: string };
   recurringEventId?: string;
   colorId?: string;
+  recurrence?: string[];
   attachments?: Attachment[];
   extendedProperties?: { private?: Record<string, string>; shared?: Record<string, string> };
 };
@@ -285,6 +286,9 @@ export class GoogleCalendar {
     if (res.status === 403 && reason === "storageQuotaExceeded") {
       throw new HttpError(507, "Google ドライブの容量がいっぱいです");
     }
+    if (res.status === 429 || (res.status === 403 && /rateLimitExceeded|quotaExceeded/.test(reason ?? ""))) {
+      throw new HttpError(429, "Google の利用制限に達しました。しばらくしてからもう一度お試しください");
+    }
     if (res.status === 403) throw new HttpError(403, "このカレンダーを変更する権限がありません");
     throw new HttpError(502, `Google のエラー: ${data.error?.message ?? res.status}`);
   }
@@ -409,6 +413,8 @@ export class GoogleCalendar {
     g.description = input.note;
     g.start = input.allDay ? { date: input.start } : { dateTime: `${input.start}:00`, timeZone: TIME_ZONE };
     g.end = input.allDay ? { date: addDays(input.end, 1) } : { dateTime: `${input.end}:00`, timeZone: TIME_ZONE };
+    // 繰り返しは指定したときだけ書き込む（指定しなければ Google 側の設定をそのまま残す）
+    if (input.recurrence?.length) g.recurrence = input.recurrence;
     g.extendedProperties = {
       ...g.extendedProperties,
       private: { ...g.extendedProperties?.private, [MEMBER_KEY]: input.members.join(",") },
@@ -437,6 +443,9 @@ export class GoogleCalendar {
   // 参加者などアプリで扱わない項目を消さないよう、取得してから書き戻す
   async updateEvent(id: string, input: EventInput, memberColor: string | null): Promise<CalendarEvent> {
     const g = await this.call<GoogleEvent>("GET", this.eventsPath(id));
+    if (input.recurrence?.length && g.recurringEventId) {
+      throw new HttpError(400, "繰り返し予定の 1 回分には、繰り返しを設定できません");
+    }
     this.applyInput(g, input, memberColor);
     return this.toEvent(await this.call<GoogleEvent>("PUT", this.eventsPath(id, true), g));
   }

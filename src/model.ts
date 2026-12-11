@@ -60,6 +60,7 @@ export interface EventInput {
   note: string;
   members: string[]; // 1 人以上のメンバーのユーザー名
   category: string; // 分類 ID（なければ空）
+  recurrence?: string[]; // 繰り返し（RRULE / EXDATE の行）。指定したときだけ設定する
 }
 
 // メンバーごとの予定の分類（例: あゆみの「仕事」）。分類した予定はこの色で表示する

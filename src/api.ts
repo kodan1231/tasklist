@@ -81,7 +81,17 @@ function parseEvent(b: Record<string, unknown>, me: string): EventInput {
     note: parseOptionalText(b.note, "メモ", 4000),
     members: b.members === undefined ? [me] : parseMembers(b.members),
     category: parseOptionalText(b.category, "分類", 100),
+    recurrence: parseRecurrence(b.recurrence),
   };
+}
+
+// 繰り返しの指定（iCalendar の RRULE / EXDATE / RDATE の行）
+function parseRecurrence(v: unknown): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || v.length > 200 || !v.every((s) => typeof s === "string" && s.length <= 1000 && /^(RRULE|EXDATE|RDATE)[;:]/.test(s))) {
+    throw bad("繰り返しの指定が正しくありません");
+  }
+  return v as string[];
 }
 
 function parseLink(v: unknown): string {

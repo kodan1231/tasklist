@@ -695,6 +695,9 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .event-form .when span { width: 2.5em; font-size: 0.85rem; color: var(--muted); }
 .event-form .when input[type="date"] { flex: 1; }
 #ev-error:empty { display: none; }
+.repeat-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repeat-field select { flex: 1; min-width: 10em; }
+.event-form label.until { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
 .event-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 .event-actions .primary { margin-left: auto; }
 .event-actions a { font-size: 0.85rem; color: var(--muted); }

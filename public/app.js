@@ -790,7 +790,10 @@ function renderDayPanel(items = { events: [], tasks: [], birthdays: [] }) {
       const li = el("li", { className: "day-event", tabIndex: 0 },
         el("span", { className: `dot c-${eventColor(ev)}` }),
         el("span", { className: "time", textContent: eventTimeLabel(ev, selectedDay) }),
-        el("span", { className: "title" }, el("span", { textContent: ev.title }), eventExtras(ev)),
+        el("span", { className: "title" },
+          el("span", { textContent: ev.title }),
+          ev.recurring ? el("span", { className: "repeat-mark", textContent: " 🔁", title: "繰り返し予定" }) : "",
+          eventExtras(ev)),
         count ? el("span", { className: "photo-count", textContent: `📷${count}` }) : "",
         eventOwners(ev),
       );
@@ -1073,6 +1076,10 @@ function openEventDialog(ev, day = selectedDay) {
   updateLinkOpen();
   $("#ev-note").value = ev?.note ?? "";
   $("#ev-recurring").hidden = !ev?.recurring;
+  // 繰り返し予定の 1 回分は、繰り返しを変えられない
+  $("#ev-repeat-field").hidden = Boolean(ev?.recurring);
+  $("#ev-until").value = "";
+  renderRepeatOptions("");
   $("#ev-delete").hidden = !ev;
   $("#ev-open").hidden = !ev?.url;
   $("#ev-open").href = ev?.url ?? "#";
@@ -1128,7 +1135,39 @@ $("#ev-start-date").addEventListener("change", (e) => {
   }
   if (end.value < e.target.value) end.value = e.target.value;
   previousStart = e.target.value;
+  renderRepeatOptions();
 });
+
+// ---- 繰り返し ----
+
+// 開始日に合わせた選択肢（「毎週 水曜日」など）
+function renderRepeatOptions(value = $("#ev-repeat").value) {
+  const start = $("#ev-start-date").value || today();
+  const m = Number(start.slice(5, 7));
+  const d = Number(start.slice(8, 10));
+  setOptions($("#ev-repeat"), [
+    ["", "繰り返さない"],
+    ["DAILY", "毎日"],
+    ["WEEKDAYS", "平日（月〜金）"],
+    ["WEEKLY", `毎週 ${WEEKDAYS[weekday(start)]}曜日`],
+    ["MONTHLY", `毎月 ${d}日`],
+    ["YEARLY", `毎年 ${m}月${d}日`],
+  ], value);
+  $("#ev-until-wrap").hidden = !$("#ev-repeat").value;
+}
+$("#ev-repeat").addEventListener("change", () => renderRepeatOptions());
+
+// Google カレンダーに渡す繰り返しの指定（RRULE）。終了日はその日の終わりまで
+function recurrenceRule(allDay) {
+  const kind = $("#ev-repeat").value;
+  if (!kind) return null;
+  const rule = kind === "WEEKDAYS" ? "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR" : `FREQ=${kind}`;
+  const until = $("#ev-until").value;
+  if (!until) return `RRULE:${rule}`;
+  const ymd = until.replaceAll("-", "");
+  // 時間指定の予定は UTC で書く（日本時間のその日 23:59:59 = 14:59:59Z）
+  return `RRULE:${rule};UNTIL=${allDay ? ymd : `${ymd}T145959Z`}`;
+}
 
 $("#event-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1140,12 +1179,17 @@ $("#event-form").addEventListener("submit", async (e) => {
     end: allDay ? $("#ev-end-date").value : `${$("#ev-end-date").value}T${$("#ev-end-time").value}`,
     members: [...document.querySelectorAll("#ev-members input:checked")].map((box) => box.value),
     category: $("#ev-category").value,
+    ...(!$("#ev-repeat-field").hidden && $("#ev-repeat").value ? { recurrence: [recurrenceRule(allDay)] } : {}),
     location: $("#ev-location").value,
     link: $("#ev-link").value.trim(),
     note: $("#ev-note").value,
   };
   if (allDay ? body.end < body.start : body.end <= body.start) {
     $("#ev-error").textContent = "終了は開始より後にしてください";
+    return;
+  }
+  if (body.recurrence && $("#ev-until").value && $("#ev-until").value < $("#ev-start-date").value) {
+    $("#ev-error").textContent = "繰り返しの終了日は開始日より後にしてください";
     return;
   }
   if (body.members.length === 0) {
