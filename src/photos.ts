@@ -22,6 +22,7 @@ type PhotoRow = {
   file_id: string; // Google フォトのメディア ID（以前の写真は Google ドライブのファイル ID）
   file_url: string; // Google フォト（ドライブ）で開く URL
   storage: "photos" | "drive";
+  album_id: string | null; // 入れた Google フォトのアルバム
   event_id: string | null;
   day: string;
   content_type: string;
@@ -68,6 +69,12 @@ export class PhotoStore {
     sql.exec("ALTER TABLE photos ADD COLUMN storage TEXT NOT NULL DEFAULT 'drive'");
   }
 
+  // v9: 写真ごとに入れたアルバムを覚える（それまでの Google フォトの写真は共通のアルバム）
+  static migrateAlbum(sql: SqlStorage) {
+    sql.exec("ALTER TABLE photos ADD COLUMN album_id TEXT");
+    sql.exec("UPDATE photos SET album_id = (SELECT album_id FROM google WHERE id = 1) WHERE storage = 'photos'");
+  }
+
   private row(id: string): PhotoRow {
     const row = this.sql.exec<PhotoRow>("SELECT * FROM photos WHERE id = ?", id).toArray()[0];
     if (!row) throw new HttpError(404, "写真が見つかりません");
@@ -98,12 +105,17 @@ export class PhotoStore {
     const name = `${target.day}_${id.slice(0, 8)}.${EXTENSIONS[contentType] ?? "bin"}`;
     // 説明に予定の日付とタイトルを入れておくと、Google フォトでも予定名で探せる
     const description = [target.day, target.title].filter(Boolean).join(" ");
-    const item = await this.google.uploadMedia(body, size, contentType, name, description);
+    // アルバムは予定ごと（タイトルは「日付 予定のタイトル」）
+    const albumTitle = [target.day, target.title || "予定"].join(" ");
+    const { item, albumId } = await this.google.uploadMedia(body, size, contentType, name, description, {
+      eventId: target.eventId, title: albumTitle,
+    });
     const row: PhotoRow = {
       id,
       file_id: item.id,
       file_url: item.productUrl,
       storage: "photos",
+      album_id: albumId,
       event_id: target.eventId,
       day: target.day,
       content_type: contentType,
@@ -112,9 +124,9 @@ export class PhotoStore {
       created_at: Date.now(),
     };
     this.sql.exec(
-      `INSERT INTO photos (id, file_id, file_url, storage, event_id, day, content_type, size, uploaded_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      row.id, row.file_id, row.file_url, row.storage, row.event_id, row.day, row.content_type, row.size,
+      `INSERT INTO photos (id, file_id, file_url, storage, album_id, event_id, day, content_type, size, uploaded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id, row.file_id, row.file_url, row.storage, row.album_id, row.event_id, row.day, row.content_type, row.size,
       row.uploaded_by, row.created_at,
     );
     return toPhoto(row);
@@ -160,11 +172,11 @@ export class PhotoStore {
     this.sql.exec("DELETE FROM photos WHERE event_id = ?", eventId);
   }
 
-  // Google フォトの写真はアプリ用アルバムから外すだけ（ライブラリには残る）。
+  // Google フォトの写真はアルバムから外すだけ（ライブラリには残る）。
   // 以前の写真はドライブのゴミ箱に移し、予定の添付ファイルからも外す
   private async discard(row: PhotoRow) {
     if (row.storage === "photos") {
-      await this.google.removeFromAlbum(row.file_id);
+      await this.google.removeFromAlbum(row.file_id, row.album_id);
       return;
     }
     await this.google.trashPhoto(row.file_id);

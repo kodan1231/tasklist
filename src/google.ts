@@ -24,7 +24,6 @@ const PHOTOS_SCOPES = [
   "https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata",
 ];
 const PHOTOS_API = "https://photoslibrary.googleapis.com/v1";
-const PHOTOS_ALBUM_NAME = "2人の予定";
 const SCOPES = [...CALENDAR_SCOPES, DRIVE_SCOPE, ...PHOTOS_SCOPES];
 const STATE_TTL_MS = 10 * 60 * 1000;
 
@@ -53,7 +52,7 @@ type Connection = {
   calendar_name: string;
   scopes: string;
   photo_folder_id: string | null;
-  album_id: string | null; // Google フォトのアプリ用アルバム
+  album_id: string | null; // 以前の共通アルバム（今は予定ごとのアルバムを photo_albums に持つ）
   album_url: string | null;
 };
 
@@ -146,6 +145,18 @@ export class GoogleCalendar {
     sql.exec("ALTER TABLE google ADD COLUMN album_url TEXT");
   }
 
+  // v9: Google フォトのアルバムを予定ごとに作る（予定 ID → アルバム）
+  static migrateEventAlbums(sql: SqlStorage) {
+    sql.exec(`
+      CREATE TABLE photo_albums (
+        event_id TEXT PRIMARY KEY,
+        album_id TEXT NOT NULL,
+        album_url TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `);
+  }
+
   private get configured(): boolean {
     return Boolean(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET);
   }
@@ -166,7 +177,10 @@ export class GoogleCalendar {
       configured: this.configured,
       connected: c !== null,
       photos: c !== null && hasPhotosScopes(c),
-      albumUrl: c?.album_url ?? null,
+      // 予定ごとのアルバムは Google フォトの「アルバム」の一覧から開く
+      albumUrl: c && (c.album_id || this.sql.exec("SELECT 1 FROM photo_albums LIMIT 1").toArray().length)
+        ? "https://photos.google.com/albums"
+        : null,
       account: c?.account ?? null,
       calendarId: c?.calendar_id ?? null,
       calendarName: c?.calendar_name ?? null,
@@ -232,6 +246,8 @@ export class GoogleCalendar {
     const calendar = (sameAccount && calendars.find((c) => c.id === prev.calendar_id)) || primary;
 
     this.sql.exec("DELETE FROM google");
+    // 別のアカウントにつなぎ直したら、前のアカウントのアルバムは使えない
+    if (!sameAccount) this.sql.exec("DELETE FROM photo_albums");
     this.sql.exec(
       `INSERT INTO google (id, refresh_token, account, calendar_id, calendar_name, connected_by, connected_at, scopes,
          photo_folder_id, album_id, album_url)
@@ -498,7 +514,7 @@ export class GoogleCalendar {
   }
 
   // ---- 写真・動画（Google フォト） ----
-  // 新しい写真・動画は、接続したアカウントの Google フォトのアプリ用アルバムに入れる。
+  // 新しい写真・動画は、接続したアカウントの Google フォトに予定ごとのアルバムを作って入れる。
   // アプリから扱えるのはこのアプリが上げたものだけで、Google フォトから削除することはできない
   // （アプリでの削除はアルバムから外すだけ。完全に消すときは Google フォトで手で消す）
 
@@ -519,19 +535,27 @@ export class GoogleCalendar {
     return res.json<T>();
   }
 
-  private async album(): Promise<string> {
-    const c = this.requirePhotosLibrary();
-    if (c.album_id) return c.album_id;
-    const album = await this.photosCall<{ id: string; productUrl: string }>("POST", "/albums", { album: { title: PHOTOS_ALBUM_NAME } });
-    this.sql.exec("UPDATE google SET album_id = ?, album_url = ? WHERE id = 1", album.id, album.productUrl);
-    return album.id;
+  // 予定ごとのアルバム（タイトルは「日付 予定のタイトル」）。なければ作る
+  private async eventAlbum(album: { eventId: string; title: string }): Promise<string> {
+    this.requirePhotosLibrary();
+    const row = this.sql.exec<{ album_id: string }>("SELECT album_id FROM photo_albums WHERE event_id = ?", album.eventId).toArray()[0];
+    if (row) return row.album_id;
+    const created = await this.photosCall<{ id: string; productUrl: string }>("POST", "/albums", {
+      album: { title: album.title.slice(0, 500) },
+    });
+    this.sql.exec(
+      "INSERT OR REPLACE INTO photo_albums (event_id, album_id, album_url, created_at) VALUES (?, ?, ?, ?)",
+      album.eventId, created.id, created.productUrl, Date.now(),
+    );
+    return created.id;
   }
 
-  // 写真・動画を上げてアルバムに入れる。description は Google フォトの説明欄（検索にも使える）
+  // 写真・動画を上げて、予定のアルバムに入れる。description は Google フォトの説明欄（検索にも使える）
   async uploadMedia(
     body: ReadableStream, length: number, contentType: string, fileName: string, description: string,
-  ): Promise<MediaItem> {
-    const albumId = await this.album();
+    album: { eventId: string; title: string },
+  ): Promise<{ item: MediaItem; albumId: string }> {
+    let albumId = await this.eventAlbum(album);
     // 本体はメモリに読み込まず、そのまま Google に流す
     const res = await this.request(`${PHOTOS_API}/uploads`, {
       method: "POST",
@@ -545,10 +569,10 @@ export class GoogleCalendar {
     });
     const uploadToken = await res.text();
 
-    const create = (album: string) => this.photosCall<{
+    const create = (id: string) => this.photosCall<{
       newMediaItemResults?: { status?: { code?: number; message?: string }; mediaItem?: MediaItem }[];
     }>("POST", "/mediaItems:batchCreate", {
-      albumId: album,
+      albumId: id,
       newMediaItems: [{ description: description.slice(0, 1000), simpleMediaItem: { fileName, uploadToken } }],
     }, "アルバムが見つかりません");
     let result;
@@ -557,12 +581,13 @@ export class GoogleCalendar {
     } catch (e) {
       // アルバムが Google フォトで消されていたら作り直す
       if (!(e instanceof HttpError) || !(e.status === 404 || /album/i.test(e.message))) throw e;
-      this.sql.exec("UPDATE google SET album_id = NULL, album_url = NULL WHERE id = 1");
-      result = await create(await this.album());
+      this.sql.exec("DELETE FROM photo_albums WHERE event_id = ?", album.eventId);
+      albumId = await this.eventAlbum(album);
+      result = await create(albumId);
     }
     const item = result.newMediaItemResults?.[0];
     if (!item?.mediaItem) throw new HttpError(502, `Google フォトに保存できませんでした（${item?.status?.message ?? "不明なエラー"}）`);
-    return item.mediaItem;
+    return { item: item.mediaItem, albumId };
   }
 
   // 写真・動画の中身。thumb は一覧用の小さい画像（動画はその 1 コマ）
@@ -581,12 +606,12 @@ export class GoogleCalendar {
     });
   }
 
-  // アプリ用アルバムから外す（Google フォトのライブラリには残る）
-  async removeFromAlbum(id: string) {
-    const c = this.requirePhotosLibrary();
-    if (!c.album_id) return;
+  // アルバムから外す（Google フォトのライブラリには残る）
+  async removeFromAlbum(id: string, albumId: string | null) {
+    this.requirePhotosLibrary();
+    if (!albumId) return;
     try {
-      await this.photosCall("POST", `/albums/${encodeURIComponent(c.album_id)}:batchRemoveMediaItems`, { mediaItemIds: [id] });
+      await this.photosCall("POST", `/albums/${encodeURIComponent(albumId)}:batchRemoveMediaItems`, { mediaItemIds: [id] });
     } catch (e) {
       // すでにアルバムやライブラリから消えていれば、それでよい
       if (!(e instanceof HttpError) || (e.status !== 404 && e.status !== 502)) throw e;

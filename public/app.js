@@ -1596,7 +1596,7 @@ async function renderGoogleSettings() {
       el("a", { className: "button", href: "/api/google/connect", textContent: "再接続して写真・動画を有効にする" }),
     );
   } else {
-    box.append(el("p", { className: "note", textContent: "写真・動画はこのアカウントの Google フォトのアルバム「2人の予定」に保存されます。アプリで削除してもアルバムから外れるだけなので、完全に消すときは Google フォトで削除してください。" }));
+    box.append(el("p", { className: "note", textContent: "写真・動画はこのアカウントの Google フォトに、予定ごとのアルバム（「日付 予定のタイトル」）を作って保存されます。アプリで削除してもアルバムから外れるだけなので、完全に消すときは Google フォトで削除してください。" }));
   }
 
   try {
