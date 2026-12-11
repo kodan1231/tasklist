@@ -19,7 +19,7 @@ export interface GoogleStatus {
   configured: boolean; // サーバーに OAuth クライアントが設定されているか
   connected: boolean;
   photos: boolean; // 写真用に Google ドライブへのアクセスが許可されているか
-  photoFolderUrl: string | null; // 写真を保存している Google ドライブのフォルダ（最初の写真を上げるまでは null）
+  albumUrl: string | null; // 写真・動画を入れる Google フォトのアルバム（最初に上げるまでは null）
   account: string | null;
   calendarId: string | null;
   calendarName: string | null;
@@ -48,8 +48,10 @@ export interface Photo {
   day: string; // YYYY-MM-DD（アップロード時点の予定の開始日）
   uploadedBy: string;
   createdAt: number;
-  url: string; // アプリ経由で画像を取得する URL
-  driveUrl: string; // Google ドライブで開く URL
+  kind: "image" | "video";
+  storage: "photos" | "drive"; // 保存先（新しいものは Google フォト、以前の写真は Google ドライブ）
+  url: string; // アプリ経由で中身を取得する URL（?thumb=1 で一覧用の小さい画像）
+  openUrl: string; // Google フォト（以前の写真は Google ドライブ）で開く URL
 }
 
 export interface EventInput {

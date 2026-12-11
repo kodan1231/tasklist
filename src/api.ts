@@ -1,6 +1,6 @@
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
 import { ALL, type BirthdayInput, type EventInput, HttpError, TAG_COLORS, type TaskPatch } from "./model";
-import { MAX_PHOTO_BYTES, PHOTO_TYPES } from "./photos";
+import { MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
 import type { TaskStore } from "./store";
 
 const json = (data: unknown, status = 200, setCookie?: string) =>
@@ -219,8 +219,9 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
   // 写真のアップロードだけは画像そのもの（フォームからは送れない Content-Type）を受け付ける
   const contentType = req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() ?? "";
   const isPhotoUpload = resource === "photos" && id === undefined && method === "POST";
-  if (isPhotoUpload ? !PHOTO_TYPES.includes(contentType) : method !== "GET" && contentType !== "application/json") {
-    throw new HttpError(415, isPhotoUpload ? "JPEG / PNG / WebP / GIF の画像を選んでください" : "Content-Type は application/json にしてください");
+  if (isPhotoUpload ? !MEDIA_TYPES.includes(contentType) : method !== "GET" && contentType !== "application/json") {
+    await req.body?.pipeTo(new WritableStream()).catch(() => {}); // 読み切らずに応答すると接続が切れる
+    throw new HttpError(415, isPhotoUpload ? "写真（JPEG / PNG / WebP / GIF）か動画（MP4 / MOV / WebM）を選んでください" : "Content-Type は application/json にしてください");
   }
 
   const token = readCookie(req, SESSION_COOKIE);
@@ -351,19 +352,27 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
         return json(store.photos.query(b.eventIds as string[]));
       }
       if (id === undefined && method === "POST") {
-        if (Number(req.headers.get("Content-Length")) > MAX_PHOTO_BYTES) {
-          throw new HttpError(413, "画像は 10MB 以下にしてください");
+        try {
+          // 本体はメモリに読み込まず Google に流すので、大きさは Content-Length で確かめる
+          const size = Number(req.headers.get("Content-Length"));
+          const isVideo = VIDEO_TYPES.includes(contentType);
+          const max = isVideo ? MAX_VIDEO_BYTES : MAX_PHOTO_BYTES;
+          if (!Number.isInteger(size) || size <= 0 || !req.body) throw bad("写真・動画が空です");
+          if (size > max) throw new HttpError(413, isVideo ? "動画は 95MB 以下にしてください" : "画像は 10MB 以下にしてください");
+          const eventId = url.searchParams.get("eventId") ?? "";
+          if (!eventId || eventId.length > 1024) throw bad("写真を付ける予定を指定してください");
+          const day = parseDate(url.searchParams.get("day"), "day");
+          const title = (url.searchParams.get("title") ?? "").slice(0, 200);
+          return json(await store.photos.add(req.body, size, contentType, { eventId, day, title }, me.username), 201);
+        } catch (e) {
+          // 本体を読み切らずに応答すると接続が切れてエラーが届かないので、残りを読み捨てる
+          await req.body?.pipeTo(new WritableStream()).catch(() => {});
+          throw e;
         }
-        // 本体を読み切ってから検証する（読む前に応答すると接続が切れることがある）
-        const bytes = await req.arrayBuffer();
-        const eventId = url.searchParams.get("eventId") ?? "";
-        if (!eventId || eventId.length > 1024) throw bad("写真を付ける予定を指定してください");
-        const day = parseDate(url.searchParams.get("day"), "day");
-        if (bytes.byteLength === 0) throw bad("画像が空です");
-        if (bytes.byteLength > MAX_PHOTO_BYTES) throw new HttpError(413, "画像は 10MB 以下にしてください");
-        return json(await store.photos.add(bytes, contentType, { eventId, day }, me.username), 201);
       }
-      if (id !== undefined && id !== "query" && method === "GET") return store.photos.get(id);
+      if (id !== undefined && id !== "query" && method === "GET") {
+        return store.photos.get(id, { thumb: url.searchParams.has("thumb"), range: req.headers.get("Range") });
+      }
       if (id !== undefined && method === "DELETE") {
         await store.photos.remove(id);
         return noContent();

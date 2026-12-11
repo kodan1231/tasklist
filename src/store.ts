@@ -18,7 +18,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -165,6 +165,11 @@ export class TaskStore extends DurableObject<Env> {
       }
       this.sql.exec("ALTER TABLE categories DROP COLUMN member");
       this.sql.exec("ALTER TABLE categories DROP COLUMN color");
+    }
+    if (version < 8) {
+      // v8: 新しい写真・動画は Google フォトに置く（それまでの写真は Google ドライブのまま）
+      GoogleCalendar.migratePhotosLibrary(this.sql);
+      PhotoStore.migrateStorage(this.sql);
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",

@@ -233,10 +233,10 @@ function isVisible(task) {
 
 function render() {
   renderView();
-  // 写真フォルダ（Google ドライブ）へのリンク。写真を 1 枚でも上げてフォルダができてから出す
-  const drive = $("#open-drive");
-  drive.hidden = !state.google.photoFolderUrl;
-  drive.href = state.google.photoFolderUrl ?? "#";
+  // Google フォトのアルバムへのリンク。写真を 1 枚でも上げてアルバムができてから出す
+  const album = $("#open-album");
+  album.hidden = !state.google.albumUrl;
+  album.href = state.google.albumUrl ?? "#";
   renderNewTaskForm();
   renderFilters();
   renderTasks();
@@ -1064,6 +1064,17 @@ $("#day-task").addEventListener("submit", async (e) => {
 
 let editingEvent = null;
 
+// 時刻は 5 分刻みの選択（スマホではホイールで選べる）。
+// 5 分刻みでない時刻の予定（Google 側で作ったものなど）は、その時刻も選択肢に足す
+const TIMES = Array.from({ length: 24 * 12 }, (_, i) =>
+  `${String(Math.floor(i / 12)).padStart(2, "0")}:${String((i % 12) * 5).padStart(2, "0")}`);
+
+function setTimeSelect(select, value) {
+  const times = TIMES.includes(value) ? TIMES : [...TIMES, value].sort();
+  select.replaceChildren(...times.map((t) => el("option", { value: t, textContent: t })));
+  select.value = value;
+}
+
 function syncAllDay() {
   const allDay = $("#ev-allday").checked;
   for (const id of ["#ev-start-time", "#ev-end-time"]) {
@@ -1083,8 +1094,8 @@ function openEventDialog(ev, day = selectedDay) {
   $("#ev-allday").checked = ev?.allDay ?? false;
   $("#ev-start-date").value = ev ? ev.start.slice(0, 10) : day;
   $("#ev-end-date").value = ev ? ev.end.slice(0, 10) : day;
-  $("#ev-start-time").value = ev && !ev.allDay ? ev.start.slice(11, 16) : "10:00";
-  $("#ev-end-time").value = ev && !ev.allDay ? ev.end.slice(11, 16) : "11:00";
+  setTimeSelect($("#ev-start-time"), ev && !ev.allDay ? ev.start.slice(11, 16) : "10:00");
+  setTimeSelect($("#ev-end-time"), ev && !ev.allDay ? ev.end.slice(11, 16) : "11:00");
   // 新しい予定と、Google 側で作られた予定（未設定）は、ログインしている人を選んだ状態にする
   const selected = ev ? eventMembers(ev) : [];
   const checked = selected.length ? selected : [state.me];
@@ -1092,7 +1103,7 @@ function openEventDialog(ev, day = selectedDay) {
     ...membersMeFirst().map((m) =>
       el("label", { className: `member-check c-${m.color}` },
         el("input", { type: "checkbox", value: m.username, checked: checked.includes(m.username) }),
-        el("span", { textContent: m.username === state.me ? `${m.name}（自分）` : m.name }),
+        el("span", { textContent: m.name }),
       ),
     ),
   );
@@ -1220,7 +1231,7 @@ $("#event-form").addEventListener("submit", async (e) => {
       const files = pendingFiles;
       pendingFiles = [];
       editingEvent = saved;
-      const ok = await uploadPhotos(files, { eventId: saved.id, day: body.start.slice(0, 10) }, $("#ev-photos-section"));
+      const ok = await uploadPhotos(files, { eventId: saved.id, day: body.start.slice(0, 10), title: body.title }, $("#ev-photos-section"));
       if (!ok) return; // 失敗した写真を確認できるよう、ダイアログは開いたままにする
     }
     $("#event-dialog").close();
@@ -1254,7 +1265,7 @@ $("#ev-duplicate").addEventListener("click", () => {
 $("#ev-delete").addEventListener("click", async () => {
   if (!editingEvent) return;
   const count = photosForEvent(editingEvent.id).length;
-  const photoNote = count ? `\n付いている写真 ${count} 枚は Google ドライブのゴミ箱に移動します。` : "";
+  const photoNote = count ? `\n付いている写真・動画 ${count} 件はアプリから外れます（Google フォトには残ります）。` : "";
   if (!confirm(`予定「${editingEvent.title}」を削除しますか？\nGoogle カレンダーからも削除されます。${photoNote}`)) return;
   try {
     await api(`/events/${encodeURIComponent(editingEvent.id)}`, { method: "DELETE" });
@@ -1333,11 +1344,13 @@ $("#event-dialog").addEventListener("close", () => {
   $("#ev-map-frame").removeAttribute("src");
 });
 
-// ---- 写真（Google ドライブに保存） ----
+// ---- 写真・動画（Google フォトに保存。以前の写真は Google ドライブ） ----
 
 const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+const VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
 const MAX_PHOTO_SIDE = 2560; // 長い辺をこのピクセル数までに縮める
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 95 * 1024 * 1024; // Cloudflare（無料プラン）の上限 100MB に収める
 
 let photos = [];
 let pendingFiles = []; // まだ保存していない新しい予定に付ける写真
@@ -1367,8 +1380,13 @@ async function refreshPhotos() {
   if ($("#event-dialog").open) renderEventPhotos();
 }
 
-// 大きな写真は縮めて JPEG にする（通信量とドライブの容量を節約する）
+// 大きな写真は縮めて JPEG にする（通信量と Google の容量を節約する）。動画はそのまま
 async function preparePhoto(file) {
+  if (file.type.startsWith("video/")) {
+    if (!VIDEO_TYPES.includes(file.type)) throw new Error("この形式の動画は使えません（MP4 / MOV を選んでください）");
+    if (file.size > MAX_VIDEO_BYTES) throw new Error("動画は 95MB までです（短く切ってから追加してください）");
+    return file;
+  }
   if (file.type === "image/gif") return file; // アニメーションを残すため GIF はそのまま
   let bitmap;
   try {
@@ -1398,8 +1416,8 @@ async function uploadPhotos(files, target, section) {
     status.textContent = `アップロード中… ${i + 1} / ${files.length}`;
     try {
       const blob = await preparePhoto(file);
-      if (blob.size > MAX_PHOTO_BYTES) throw new Error("10MB を超えています");
-      const params = new URLSearchParams({ eventId: target.eventId, day: target.day });
+      if (!blob.type.startsWith("video/") && blob.size > MAX_PHOTO_BYTES) throw new Error("10MB を超えています");
+      const params = new URLSearchParams({ eventId: target.eventId, day: target.day, title: target.title ?? "" });
       const res = await fetch(`/api/photos?${params}`, {
         method: "POST",
         headers: { "Content-Type": blob.type },
@@ -1435,28 +1453,31 @@ function renderPhotoSection(section, list, { title, onFiles, previews = [] }) {
   if (!state.google.photos) {
     section.replaceChildren(head, el("p", {
       className: "note",
-      textContent: "写真を使うには、「設定」から Google アカウントをもう一度接続し、Google ドライブへのアクセスを許可してください。",
+      textContent: "写真・動画を使うには、「設定」から Google アカウントをもう一度接続し、Google フォトへのアクセスを許可してください。",
     }));
     return;
   }
 
-  const input = el("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+  const input = el("input", { type: "file", accept: "image/*,video/*", multiple: true, hidden: true });
   input.addEventListener("change", () => {
     const files = [...input.files];
     input.value = "";
     if (files.length) onFiles(files);
   });
-  const add = el("label", { className: "add-photo", textContent: "＋ 写真" }, input);
+  const add = el("label", { className: "add-photo", textContent: "＋ 写真・動画" }, input);
   head.append(add);
 
   const strip = el("div", { className: "photo-strip" },
     ...list.map((p) => {
-      const btn = el("button", { type: "button", className: "thumb", title: "拡大" },
-        el("img", { src: p.url, alt: "", loading: "lazy" }));
+      const img = el("img", { src: `${p.url}?thumb=1`, alt: "", loading: "lazy" });
+      const btn = el("button", { type: "button", className: `thumb ${p.kind}`, title: p.kind === "video" ? "再生" : "拡大" }, img);
+      // Google フォトで消された写真や、処理中の動画は画像が出ないので、印だけ出す
+      img.addEventListener("error", () => btn.classList.add("broken"));
       btn.addEventListener("click", () => openPhotoViewer(p));
       return btn;
     }),
-    ...previews.map((url) => el("span", { className: "thumb pending" }, el("img", { src: url, alt: "" }))),
+    ...previews.map((p) => el("span", { className: `thumb pending ${p.video ? "video" : "image"}` },
+      p.video ? el("video", { src: p.url, muted: true, preload: "metadata" }) : el("img", { src: p.url, alt: "" }))),
   );
   section.replaceChildren(head, list.length || previews.length ? strip : el("p", { className: "note", textContent: "写真はありません" }), status);
 }
@@ -1467,11 +1488,11 @@ function renderEventPhotos() {
   for (const url of previewUrls) URL.revokeObjectURL(url);
   previewUrls = pendingFiles.map((f) => URL.createObjectURL(f));
   renderPhotoSection($("#ev-photos-section"), editingEvent ? photosForEvent(editingEvent.id) : [], {
-    title: editingEvent ? "写真" : "写真（予定の保存時にアップロード）",
-    previews: previewUrls,
+    title: editingEvent ? "写真・動画" : "写真・動画（予定の保存時にアップロード）",
+    previews: previewUrls.map((url, i) => ({ url, video: pendingFiles[i].type.startsWith("video/") })),
     onFiles: (files) => {
       if (editingEvent) {
-        uploadPhotos(files, { eventId: editingEvent.id, day: editingEvent.start.slice(0, 10) }, $("#ev-photos-section"));
+        uploadPhotos(files, { eventId: editingEvent.id, day: editingEvent.start.slice(0, 10), title: editingEvent.title }, $("#ev-photos-section"));
       } else {
         pendingFiles.push(...files);
         renderEventPhotos();
@@ -1486,19 +1507,35 @@ function openPhotoViewer(photo) {
   viewingPhoto = photo;
   const when = new Date(photo.createdAt).toLocaleDateString("ja-JP");
   $("#pv-info").textContent = `${nameOf(photo.uploadedBy)} が追加（${when}）`;
-  $("#pv-img").src = photo.url;
-  $("#pv-drive").href = photo.driveUrl;
+  const video = photo.kind === "video";
+  $("#pv-img").hidden = video;
+  $("#pv-video").hidden = !video;
+  if (video) $("#pv-video").src = photo.url;
+  else $("#pv-img").src = photo.url;
+  $("#pv-open").href = photo.openUrl;
+  $("#pv-open").textContent = photo.storage === "drive" ? "Google ドライブで開く" : "Google フォトで開く";
   $("#photo-viewer").showModal();
 }
 
-$("#photo-viewer").addEventListener("close", () => ($("#pv-img").src = ""));
+$("#photo-viewer").addEventListener("close", () => {
+  $("#pv-img").removeAttribute("src");
+  $("#pv-video").pause();
+  $("#pv-video").removeAttribute("src");
+  $("#pv-video").load();
+});
+$("#pv-video").addEventListener("error", () => {
+  if ($("#pv-video").getAttribute("src")) $("#pv-info").textContent = "動画を再生できません（Google フォトで処理中の可能性があります。しばらくしてから開いてください）";
+});
 $("#photo-viewer").addEventListener("click", (e) => {
   // 写真の外側（背景）をクリックしたら閉じる
   if (e.target === e.currentTarget) e.currentTarget.close();
 });
 
 $("#pv-delete").addEventListener("click", async () => {
-  if (!viewingPhoto || !confirm("この写真を削除しますか？\n（Google ドライブのゴミ箱に移動します）")) return;
+  const message = viewingPhoto?.storage === "drive"
+    ? "この写真を削除しますか？\n（Google ドライブのゴミ箱に移動します）"
+    : "アプリから削除しますか？\n（Google フォトのアルバムから外れます。写真・動画そのものは Google フォトに残るので、完全に消すときは Google フォトで削除してください）";
+  if (!viewingPhoto || !confirm(message)) return;
   try {
     await api(`/photos/${viewingPhoto.id}`, { method: "DELETE" });
     $("#photo-viewer").close();
@@ -1555,11 +1592,11 @@ async function renderGoogleSettings() {
   );
   if (!g.photos) {
     box.append(
-      el("p", { className: "note", textContent: "写真を使うには Google ドライブへのアクセスが必要です。もう一度接続して、ドライブの項目も許可してください。" }),
-      el("a", { className: "button", href: "/api/google/connect", textContent: "再接続して写真を有効にする" }),
+      el("p", { className: "note", textContent: "写真・動画を使うには Google フォトへのアクセスが必要です。もう一度接続して、すべての項目を許可してください。" }),
+      el("a", { className: "button", href: "/api/google/connect", textContent: "再接続して写真・動画を有効にする" }),
     );
   } else {
-    box.append(el("p", { className: "note", textContent: "写真はこのアカウントの Google ドライブの「2人の予定 の写真」フォルダに保存されます。" }));
+    box.append(el("p", { className: "note", textContent: "写真・動画はこのアカウントの Google フォトのアルバム「2人の予定」に保存されます。アプリで削除してもアルバムから外れるだけなので、完全に消すときは Google フォトで削除してください。" }));
   }
 
   try {

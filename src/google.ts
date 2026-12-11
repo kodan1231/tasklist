@@ -1,6 +1,6 @@
 // Google 連携：1 つの Google アカウントで接続し、選んだカレンダーの予定を読み書きする。
 // 予定そのものはアプリに保存せず、毎回 Google Calendar API から取得する。
-// 写真は同じアカウントの Google ドライブに保存し、予定の写真は予定の添付ファイルにもする。
+// 写真・動画は同じアカウントの Google フォトに保存する（以前の写真は Google ドライブにあり、予定の添付ファイルにもなっている）。
 
 import { randomHex } from "./auth";
 import type { Env } from "./env";
@@ -11,16 +11,22 @@ const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const REVOKE_URL = "https://oauth2.googleapis.com/revoke";
 const API = "https://www.googleapis.com/calendar/v3";
 const DRIVE_API = "https://www.googleapis.com/drive/v3";
-const DRIVE_UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 const CALENDAR_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
   "https://www.googleapis.com/auth/calendar.readonly",
 ];
-// このアプリが作ったファイルだけを扱える権限（ドライブの他のファイルは見えない）
+// このアプリが作ったファイルだけを扱える権限（ドライブの他のファイルは見えない）。以前の写真の表示・削除に使う
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const SCOPES = [...CALENDAR_SCOPES, DRIVE_SCOPE];
+// Google フォト：アップロードと、このアプリが上げた写真・アルバムだけを扱える権限
+const PHOTOS_SCOPES = [
+  "https://www.googleapis.com/auth/photoslibrary.appendonly",
+  "https://www.googleapis.com/auth/photoslibrary.readonly.appcreateddata",
+  "https://www.googleapis.com/auth/photoslibrary.edit.appcreateddata",
+];
+const PHOTOS_API = "https://photoslibrary.googleapis.com/v1";
+const PHOTOS_ALBUM_NAME = "2人の予定";
+const SCOPES = [...CALENDAR_SCOPES, DRIVE_SCOPE, ...PHOTOS_SCOPES];
 const STATE_TTL_MS = 10 * 60 * 1000;
-const PHOTO_FOLDER_NAME = "2人の予定 の写真";
 
 // 予定が「誰の予定か」を Google の予定に書き込むときのキー（ユーザー名をカンマ区切り。古い予定は ALL）
 const MEMBER_KEY = "tasklistMember";
@@ -31,6 +37,7 @@ const CATEGORY_KEY = "tasklistCategory";
 // 毎年の繰り返し予定の印。一覧（singleEvents）の 1 回分には繰り返しの規則が来ないので、
 // 親の予定に書いておき、1 回分にも引き継がれるようにする
 const YEARLY_KEY = "tasklistYearly";
+const hasPhotosScopes = (c: Connection) => PHOTOS_SCOPES.every((s) => c.scopes.split(" ").includes(s));
 const isYearly = (recurrence: string[]) => recurrence.some((r) => /^RRULE[;:].*FREQ=YEARLY/.test(r));
 
 // メンバーの色 → Google カレンダーの予定の色（colorId）
@@ -46,6 +53,16 @@ type Connection = {
   calendar_name: string;
   scopes: string;
   photo_folder_id: string | null;
+  album_id: string | null; // Google フォトのアプリ用アルバム
+  album_url: string | null;
+};
+
+type MediaItem = {
+  id: string;
+  productUrl: string;
+  baseUrl?: string;
+  mimeType: string;
+  mediaMetadata?: { video?: { status?: string } };
 };
 
 type GoogleDateTime = { date?: string; dateTime?: string; timeZone?: string };
@@ -123,6 +140,12 @@ export class GoogleCalendar {
     sql.exec("ALTER TABLE google ADD COLUMN photo_folder_id TEXT");
   }
 
+  // v8: 写真・動画の保存先を Google フォトにする（アプリ用アルバムを覚える）
+  static migratePhotosLibrary(sql: SqlStorage) {
+    sql.exec("ALTER TABLE google ADD COLUMN album_id TEXT");
+    sql.exec("ALTER TABLE google ADD COLUMN album_url TEXT");
+  }
+
   private get configured(): boolean {
     return Boolean(this.env.GOOGLE_CLIENT_ID && this.env.GOOGLE_CLIENT_SECRET);
   }
@@ -142,8 +165,8 @@ export class GoogleCalendar {
     return {
       configured: this.configured,
       connected: c !== null,
-      photos: c !== null && c.scopes.split(" ").includes(DRIVE_SCOPE),
-      photoFolderUrl: c?.photo_folder_id ? `https://drive.google.com/drive/folders/${encodeURIComponent(c.photo_folder_id)}` : null,
+      photos: c !== null && hasPhotosScopes(c),
+      albumUrl: c?.album_url ?? null,
       account: c?.account ?? null,
       calendarId: c?.calendar_id ?? null,
       calendarName: c?.calendar_name ?? null,
@@ -210,10 +233,12 @@ export class GoogleCalendar {
 
     this.sql.exec("DELETE FROM google");
     this.sql.exec(
-      `INSERT INTO google (id, refresh_token, account, calendar_id, calendar_name, connected_by, connected_at, scopes, photo_folder_id)
-       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO google (id, refresh_token, account, calendar_id, calendar_name, connected_by, connected_at, scopes,
+         photo_folder_id, album_id, album_url)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       token.refresh_token, account, calendar.id, calendar.name, username, Date.now(),
       scopes.join(" "), sameAccount ? prev.photo_folder_id : null,
+      sameAccount ? prev.album_id : null, sameAccount ? prev.album_url : null,
     );
   }
 
@@ -472,59 +497,114 @@ export class GoogleCalendar {
     await this.call<GoogleEvent>("PATCH", this.eventsPath(eventId, true), { attachments });
   }
 
-  // ---- 写真（Google ドライブ） ----
+  // ---- 写真・動画（Google フォト） ----
+  // 新しい写真・動画は、接続したアカウントの Google フォトのアプリ用アルバムに入れる。
+  // アプリから扱えるのはこのアプリが上げたものだけで、Google フォトから削除することはできない
+  // （アプリでの削除はアルバムから外すだけ。完全に消すときは Google フォトで手で消す）
 
-  private requirePhotos(): Connection {
+  private requirePhotosLibrary(): Connection {
     const c = this.requireConnection();
-    if (!c.scopes.split(" ").includes(DRIVE_SCOPE)) {
-      throw new HttpError(409, "写真を使うには、「設定」から Google アカウントをもう一度接続し、ドライブへのアクセスを許可してください");
+    if (!hasPhotosScopes(c)) {
+      throw new HttpError(409, "写真・動画を使うには、「設定」から Google アカウントをもう一度接続し、Google フォトへのアクセスを許可してください");
     }
     return c;
   }
 
-  private async photoFolder(): Promise<string> {
-    const c = this.requirePhotos();
-    if (c.photo_folder_id) return c.photo_folder_id;
-    const res = await this.request(`${DRIVE_API}/files?fields=id`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: PHOTO_FOLDER_NAME, mimeType: "application/vnd.google-apps.folder" }),
-    });
-    const { id } = await res.json<{ id: string }>();
-    this.sql.exec("UPDATE google SET photo_folder_id = ? WHERE id = 1", id);
-    return id;
+  private async photosCall<T>(method: string, path: string, body?: unknown, notFound = "写真が見つかりません"): Promise<T> {
+    const res = await this.request(`${PHOTOS_API}${path}`, {
+      method,
+      headers: body === undefined ? {} : { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }, { notFound });
+    return res.json<T>();
   }
 
-  async uploadPhoto(bytes: ArrayBuffer, contentType: string, name: string): Promise<{ id: string; url: string }> {
-    const upload = async (folder: string) => {
-      const boundary = `photo-${randomHex(12)}`;
-      const meta = JSON.stringify({ name, parents: [folder], mimeType: contentType });
-      const body = new Blob([
-        `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${meta}\r\n`,
-        `--${boundary}\r\nContent-Type: ${contentType}\r\n\r\n`,
-        bytes,
-        `\r\n--${boundary}--`,
-      ]);
-      const res = await this.request(
-        `${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,webViewLink`,
-        { method: "POST", headers: { "Content-Type": `multipart/related; boundary=${boundary}` }, body },
-        { notFound: "写真フォルダが見つかりません" },
-      );
-      const file = await res.json<{ id: string; webViewLink: string }>();
-      return { id: file.id, url: file.webViewLink };
-    };
+  private async album(): Promise<string> {
+    const c = this.requirePhotosLibrary();
+    if (c.album_id) return c.album_id;
+    const album = await this.photosCall<{ id: string; productUrl: string }>("POST", "/albums", { album: { title: PHOTOS_ALBUM_NAME } });
+    this.sql.exec("UPDATE google SET album_id = ?, album_url = ? WHERE id = 1", album.id, album.productUrl);
+    return album.id;
+  }
+
+  // 写真・動画を上げてアルバムに入れる。description は Google フォトの説明欄（検索にも使える）
+  async uploadMedia(
+    body: ReadableStream, length: number, contentType: string, fileName: string, description: string,
+  ): Promise<MediaItem> {
+    const albumId = await this.album();
+    // 本体はメモリに読み込まず、そのまま Google に流す
+    const res = await this.request(`${PHOTOS_API}/uploads`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Goog-Upload-Content-Type": contentType,
+        "X-Goog-Upload-Protocol": "raw",
+        "X-Goog-Upload-File-Name": encodeURIComponent(fileName),
+      },
+      body: body.pipeThrough(new FixedLengthStream(length)),
+    });
+    const uploadToken = await res.text();
+
+    const create = (album: string) => this.photosCall<{
+      newMediaItemResults?: { status?: { code?: number; message?: string }; mediaItem?: MediaItem }[];
+    }>("POST", "/mediaItems:batchCreate", {
+      albumId: album,
+      newMediaItems: [{ description: description.slice(0, 1000), simpleMediaItem: { fileName, uploadToken } }],
+    }, "アルバムが見つかりません");
+    let result;
     try {
-      return await upload(await this.photoFolder());
+      result = await create(albumId);
     } catch (e) {
-      // フォルダがドライブから消されていたら作り直す
-      if (!(e instanceof HttpError) || e.status !== 404) throw e;
-      this.sql.exec("UPDATE google SET photo_folder_id = NULL WHERE id = 1");
-      return upload(await this.photoFolder());
+      // アルバムが Google フォトで消されていたら作り直す
+      if (!(e instanceof HttpError) || !(e.status === 404 || /album/i.test(e.message))) throw e;
+      this.sql.exec("UPDATE google SET album_id = NULL, album_url = NULL WHERE id = 1");
+      result = await create(await this.album());
+    }
+    const item = result.newMediaItemResults?.[0];
+    if (!item?.mediaItem) throw new HttpError(502, `Google フォトに保存できませんでした（${item?.status?.message ?? "不明なエラー"}）`);
+    return item.mediaItem;
+  }
+
+  // 写真・動画の中身。thumb は一覧用の小さい画像（動画はその 1 コマ）
+  async downloadMedia(id: string, opts: { thumb: boolean; range: string | null }): Promise<Response> {
+    this.requirePhotosLibrary();
+    const item = await this.photosCall<MediaItem>("GET", `/mediaItems/${encodeURIComponent(id)}`, undefined,
+      "写真が見つかりません（Google フォトから削除された可能性があります）");
+    if (!item.baseUrl) throw new HttpError(404, "写真が見つかりません");
+    const isVideo = item.mimeType.startsWith("video/");
+    if (isVideo && !opts.thumb && item.mediaMetadata?.video?.status && item.mediaMetadata.video.status !== "READY") {
+      throw new HttpError(409, "動画を Google フォトで処理中です。しばらくしてから開いてください");
+    }
+    const size = opts.thumb ? "=w480-h480-c" : isVideo ? "=dv" : "=w2048-h2048";
+    return this.request(`${item.baseUrl}${size}`, { headers: opts.range ? { Range: opts.range } : {} }, {
+      notFound: "写真が見つかりません",
+    });
+  }
+
+  // アプリ用アルバムから外す（Google フォトのライブラリには残る）
+  async removeFromAlbum(id: string) {
+    const c = this.requirePhotosLibrary();
+    if (!c.album_id) return;
+    try {
+      await this.photosCall("POST", `/albums/${encodeURIComponent(c.album_id)}:batchRemoveMediaItems`, { mediaItemIds: [id] });
+    } catch (e) {
+      // すでにアルバムやライブラリから消えていれば、それでよい
+      if (!(e instanceof HttpError) || (e.status !== 404 && e.status !== 502)) throw e;
     }
   }
 
+  // ---- 以前の写真（Google ドライブ） ----
+
+  private requireDrive(): Connection {
+    const c = this.requireConnection();
+    if (!c.scopes.split(" ").includes(DRIVE_SCOPE)) {
+      throw new HttpError(409, "以前の写真（Google ドライブ）を表示するには、「設定」から Google アカウントをもう一度接続してください");
+    }
+    return c;
+  }
+
   async downloadPhoto(fileId: string): Promise<Response> {
-    this.requirePhotos();
+    this.requireDrive();
     return this.request(`${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`, {}, {
       notFound: "写真が見つかりません（Google ドライブから削除された可能性があります）",
     });
@@ -532,7 +612,7 @@ export class GoogleCalendar {
 
   // 完全には消さず、ドライブのゴミ箱に移す（30 日間は戻せる）
   async trashPhoto(fileId: string) {
-    this.requirePhotos();
+    this.requireDrive();
     try {
       await this.request(`${DRIVE_API}/files/${encodeURIComponent(fileId)}`, {
         method: "PATCH",

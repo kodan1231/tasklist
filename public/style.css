@@ -675,12 +675,15 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .category-field select { color: var(--c); font-weight: 600; }
 .member-field { border: none; margin: 0; padding: 0; min-width: 0; }
 .member-field legend { padding: 0; margin-bottom: 6px; font-size: 0.85rem; color: var(--muted); }
-.member-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+/* 誰の予定は 1 列に並べる（入りきらなければ横にスクロール） */
+.member-checks { display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; scrollbar-width: none; }
 .event-form label.member-check {
+  flex: none;
   flex-direction: row;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
+  gap: 5px;
+  padding: 5px 10px;
+  white-space: nowrap;
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--text);
@@ -699,12 +702,19 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .event-form { display: flex; flex-direction: column; gap: 10px; }
 .event-form label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
 .event-form label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); }
-.event-form .when { display: flex; align-items: center; gap: 6px; }
-.event-form .when span { width: 2.5em; font-size: 0.85rem; color: var(--muted); }
-.event-form .when input[type="date"] { flex: 1; }
+/* 終日と繰り返しは 1 行に並べる（繰り返しの終了日は下に回る） */
+.ev-options { display: flex; align-items: flex-start; gap: 12px; }
+.ev-options label.check { flex: none; min-height: 40px; }
+/* 開始〜終了は横に並べる。幅が足りなければ日付の下に時刻を置く */
+.when-range { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 6px; }
+.range-sep { color: var(--muted); }
+.event-form .when { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.event-form .when input, .event-form .when select { min-width: 0; padding-left: 8px; padding-right: 6px; }
+.event-form .when input[type="date"] { flex: 1 1 8em; }
+.event-form .when select.time-select { flex: 1 0 5.6em; }
 #ev-error:empty { display: none; }
-.repeat-field { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.repeat-field select { flex: 1; min-width: 10em; }
+.repeat-field { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.repeat-field select { flex: 1 1 9em; min-width: 0; }
 .event-form label.until { flex-direction: row; align-items: center; gap: 6px; white-space: nowrap; }
 .event-actions { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
 .event-actions .primary { margin-left: auto; }
@@ -740,12 +750,29 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
   overflow: hidden;
   background: var(--bg);
 }
-.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb { position: relative; }
+.thumb img, .thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .thumb.pending { opacity: 0.6; border-style: dashed; }
+/* 動画は再生マークを重ねる */
+.thumb.video::after {
+  content: "▶";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 1.4rem;
+  text-shadow: 0 1px 4px rgb(0 0 0 / 0.7);
+  pointer-events: none;
+}
+/* 画像が出ない（Google フォトで消された・動画を処理中）ときの印 */
+.thumb.broken img { visibility: hidden; }
+.thumb.broken.image::after { content: "？"; position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); }
 .photo-status { white-space: pre-line; }
 .photo-status:empty { display: none; }
 
 dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12px; }
+#pv-video { display: block; width: 100%; max-height: calc(100vh - 160px); margin: 0 auto; border-radius: 6px; background: #000; }
 #pv-img { display: block; max-width: 100%; max-height: calc(100vh - 160px); margin: 0 auto; border-radius: 6px; }
 
 /* ---- プライバシーポリシー・利用規約 ---- */

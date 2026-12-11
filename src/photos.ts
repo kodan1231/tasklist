@@ -1,20 +1,27 @@
-// 写真：予定（Google の予定 ID）または日付に紐づける。
-// 画像は接続した Google アカウントのドライブに置き、どの予定・日付の写真かは Durable Object の SQLite に保存する。
+// 写真・動画：Google の予定 ID に紐づける。
+// 中身は接続した Google アカウントの Google フォト（以前の写真は Google ドライブ）に置き、
+// どの予定の写真かは Durable Object の SQLite に保存する。
 
 import type { GoogleCalendar } from "./google";
 import { HttpError, type Photo } from "./model";
 
-export const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export const VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
+export const MEDIA_TYPES = [...IMAGE_TYPES, ...VIDEO_TYPES];
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
+// Cloudflare（無料プラン）が受け付けるリクエストは 100MB まで
+export const MAX_VIDEO_BYTES = 95 * 1024 * 1024;
 
 const EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
+  "video/mp4": "mp4", "video/quicktime": "mov", "video/webm": "webm",
 };
 
 type PhotoRow = {
   id: string;
-  file_id: string; // Google ドライブのファイル ID
-  file_url: string; // ドライブで開く URL
+  file_id: string; // Google フォトのメディア ID（以前の写真は Google ドライブのファイル ID）
+  file_url: string; // Google フォト（ドライブ）で開く URL
+  storage: "photos" | "drive";
   event_id: string | null;
   day: string;
   content_type: string;
@@ -29,8 +36,10 @@ const toPhoto = (r: PhotoRow): Photo => ({
   day: r.day,
   uploadedBy: r.uploaded_by,
   createdAt: r.created_at,
+  kind: r.content_type.startsWith("video/") ? "video" : "image",
+  storage: r.storage,
   url: `/api/photos/${r.id}`,
-  driveUrl: r.file_url,
+  openUrl: r.file_url,
 });
 
 export class PhotoStore {
@@ -54,6 +63,11 @@ export class PhotoStore {
     sql.exec("CREATE INDEX photos_event ON photos (event_id)");
   }
 
+  // v8: 保存先（それまでの写真はすべて Google ドライブ）
+  static migrateStorage(sql: SqlStorage) {
+    sql.exec("ALTER TABLE photos ADD COLUMN storage TEXT NOT NULL DEFAULT 'drive'");
+  }
+
   private row(id: string): PhotoRow {
     const row = this.sql.exec<PhotoRow>("SELECT * FROM photos WHERE id = ?", id).toArray()[0];
     if (!row) throw new HttpError(404, "写真が見つかりません");
@@ -74,72 +88,90 @@ export class PhotoStore {
   }
 
   async add(
-    bytes: ArrayBuffer,
+    body: ReadableStream,
+    size: number,
     contentType: string,
-    target: { eventId: string; day: string },
+    target: { eventId: string; day: string; title: string },
     uploadedBy: string,
   ): Promise<Photo> {
     const id = crypto.randomUUID();
-    const name = `${target.day}_${id.slice(0, 8)}.${EXTENSIONS[contentType] ?? "img"}`;
-    const file = await this.google.uploadPhoto(bytes, contentType, name);
+    const name = `${target.day}_${id.slice(0, 8)}.${EXTENSIONS[contentType] ?? "bin"}`;
+    // 説明に予定の日付とタイトルを入れておくと、Google フォトでも予定名で探せる
+    const description = [target.day, target.title].filter(Boolean).join(" ");
+    const item = await this.google.uploadMedia(body, size, contentType, name, description);
     const row: PhotoRow = {
       id,
-      file_id: file.id,
-      file_url: file.url,
+      file_id: item.id,
+      file_url: item.productUrl,
+      storage: "photos",
       event_id: target.eventId,
       day: target.day,
       content_type: contentType,
-      size: bytes.byteLength,
+      size,
       uploaded_by: uploadedBy,
       created_at: Date.now(),
     };
     this.sql.exec(
-      `INSERT INTO photos (id, file_id, file_url, event_id, day, content_type, size, uploaded_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      row.id, row.file_id, row.file_url, row.event_id, row.day, row.content_type, row.size, row.uploaded_by,
-      row.created_at,
+      `INSERT INTO photos (id, file_id, file_url, storage, event_id, day, content_type, size, uploaded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      row.id, row.file_id, row.file_url, row.storage, row.event_id, row.day, row.content_type, row.size,
+      row.uploaded_by, row.created_at,
     );
-
-    // Google カレンダーの予定にも添付する（失敗しても写真の保存は成功とする）
-    await this.google
-      .updateAttachments(target.eventId, (list) => [
-        ...list,
-        { fileUrl: file.url, fileId: file.id, title: name, mimeType: contentType },
-      ])
-      .catch((e) => console.warn("予定への添付に失敗", e));
     return toPhoto(row);
   }
 
-  async get(id: string): Promise<Response> {
+  async get(id: string, opts: { thumb: boolean; range: string | null }): Promise<Response> {
     const row = this.row(id);
-    const res = await this.google.downloadPhoto(row.file_id);
-    return new Response(res.body, {
-      headers: {
-        "Content-Type": row.content_type,
-        // ID ごとに中身は変わらないので長くキャッシュする（ログインした本人のブラウザだけ）
-        "Cache-Control": "private, max-age=31536000, immutable",
-        "X-Content-Type-Options": "nosniff",
-      },
+    let res: Response;
+    try {
+      res = row.storage === "photos"
+        ? await this.google.downloadMedia(row.file_id, opts)
+        : await this.google.downloadPhoto(row.file_id);
+    } catch (e) {
+      // Google フォト・ドライブで手で消された写真は、アプリからも消す
+      if (e instanceof HttpError && e.status === 404) this.sql.exec("DELETE FROM photos WHERE id = ?", id);
+      throw e;
+    }
+    const thumb = opts.thumb && row.storage === "photos";
+    const headers = new Headers({
+      "Content-Type": thumb ? "image/jpeg" : row.content_type,
+      // ログインした本人のブラウザだけにキャッシュする
+      "Cache-Control": "private, max-age=86400",
+      "X-Content-Type-Options": "nosniff",
     });
+    // 動画の途中から再生できるよう、範囲指定の応答をそのまま返す
+    for (const h of ["Content-Length", "Content-Range", "Accept-Ranges"]) {
+      const v = res.headers.get(h);
+      if (v) headers.set(h, v);
+    }
+    return new Response(res.body, { status: res.status, headers });
   }
 
   async remove(id: string) {
     const row = this.row(id);
-    await this.google.trashPhoto(row.file_id);
+    await this.discard(row);
     this.sql.exec("DELETE FROM photos WHERE id = ?", id);
+  }
+
+  // 予定を削除したとき、その予定の写真も外す
+  async removeForEvent(eventId: string) {
+    const rows = this.sql.exec<PhotoRow>("SELECT * FROM photos WHERE event_id = ?", eventId).toArray();
+    for (const row of rows) await this.discard(row).catch((e) => console.warn("写真の削除に失敗", e));
+    this.sql.exec("DELETE FROM photos WHERE event_id = ?", eventId);
+  }
+
+  // Google フォトの写真はアプリ用アルバムから外すだけ（ライブラリには残る）。
+  // 以前の写真はドライブのゴミ箱に移し、予定の添付ファイルからも外す
+  private async discard(row: PhotoRow) {
+    if (row.storage === "photos") {
+      await this.google.removeFromAlbum(row.file_id);
+      return;
+    }
+    await this.google.trashPhoto(row.file_id);
     if (row.event_id) {
       await this.google
         .updateAttachments(row.event_id, (list) => list.filter((a) => a.fileId !== row.file_id))
         .catch((e) => console.warn("予定の添付ファイルの削除に失敗", e));
     }
-  }
-
-  // 予定を削除したとき、その予定の写真もドライブのゴミ箱に移す
-  async removeForEvent(eventId: string) {
-    const rows = this.sql.exec<PhotoRow>("SELECT * FROM photos WHERE event_id = ?", eventId).toArray();
-    for (const row of rows) {
-      await this.google.trashPhoto(row.file_id).catch((e) => console.warn("写真の削除に失敗", e));
-    }
-    this.sql.exec("DELETE FROM photos WHERE event_id = ?", eventId);
   }
 }
