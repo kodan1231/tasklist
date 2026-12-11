@@ -488,14 +488,15 @@ function eventVisible(ev) {
   return members.length === 0 || members.includes(calFilter);
 }
 
-// タスクと誕生日は、分類で絞り込んでいないときだけ出す（誕生日は「誕生日・記念日」でも出す）
+// タスクは、分類で絞り込んでいないときだけ出す
 function taskVisibleOnCalendar(task) {
   if (task.due === null || calCatFilter !== "all" || calFilter === YEARLY_FILTER) return false;
   if (calFilter === SHARED_FILTER) return task.assignee === ALL;
   return calFilter === "all" || task.assignee === calFilter || task.assignee === ALL;
 }
 
-const birthdaysVisible = () => calFilter === YEARLY_FILTER || calCatFilter === "all";
+// 誕生日は「すべて」（分類も「すべての分類」）と「誕生日・記念日」のときだけ出す
+const birthdaysVisible = () => calFilter === YEARLY_FILTER || (calFilter === "all" && calCatFilter === "all");
 
 // ---- 誕生日 ----
 
@@ -1103,6 +1104,7 @@ function openEventDialog(ev, day = selectedDay) {
   $("#ev-until").value = "";
   renderRepeatOptions("");
   $("#ev-delete").hidden = !ev;
+  $("#ev-duplicate").hidden = !ev;
   $("#ev-open").hidden = !ev?.url;
   $("#ev-open").href = ev?.url ?? "#";
   $("#ev-error").textContent = "";
@@ -1224,6 +1226,25 @@ $("#event-form").addEventListener("submit", async (e) => {
   } catch (err) {
     $("#ev-error").textContent = err.message;
   }
+});
+
+// 複製：いま開いている内容のまま「新しい予定」にする（日付などを直して保存）。
+// 写真と繰り返しは引き継がない
+$("#ev-duplicate").addEventListener("click", () => {
+  if (!editingEvent) return;
+  editingEvent = null;
+  $("#event-dialog-title").textContent = "予定を複製";
+  $("#ev-delete").hidden = true;
+  $("#ev-duplicate").hidden = true;
+  $("#ev-open").hidden = true;
+  $("#ev-recurring").hidden = true;
+  $("#ev-repeat-field").hidden = false;
+  $("#ev-until").value = "";
+  renderRepeatOptions("");
+  $("#ev-error").textContent = "";
+  pendingFiles = [];
+  renderEventPhotos();
+  $("#ev-start-date").focus();
 });
 
 $("#ev-delete").addEventListener("click", async () => {
