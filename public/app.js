@@ -1124,6 +1124,8 @@ function openEventDialog(ev, day = selectedDay) {
   $("#ev-open").href = ev?.url ?? "#";
   $("#ev-error").textContent = "";
   pendingFiles = [];
+  // 前に開いた予定のアップロード結果を持ち越さない
+  $("#ev-photos-section .photo-status")?.remove();
   renderEventPhotos();
   syncAllDay();
   $("#event-dialog").showModal();
@@ -1350,7 +1352,8 @@ const PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const VIDEO_TYPES = ["video/mp4", "video/quicktime", "video/webm"];
 const MAX_PHOTO_SIDE = 2560; // 長い辺をこのピクセル数までに縮める
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 95 * 1024 * 1024; // Cloudflare（無料プラン）の上限 100MB に収める
+const MAX_VIDEO_BYTES = 95 * 1024 * 1024; // Cloudflare（無料プラン）の上限 100MB に収める。超えたら分けて送る
+const MAX_LARGE_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
 
 let photos = [];
 let pendingFiles = []; // まだ保存していない新しい予定に付ける写真
@@ -1384,7 +1387,7 @@ async function refreshPhotos() {
 async function preparePhoto(file) {
   if (file.type.startsWith("video/")) {
     if (!VIDEO_TYPES.includes(file.type)) throw new Error("この形式の動画は使えません（MP4 / MOV を選んでください）");
-    if (file.size > MAX_VIDEO_BYTES) throw new Error("動画は 95MB までです（短く切ってから追加してください）");
+    if (file.size > MAX_LARGE_VIDEO_BYTES) throw new Error("動画は 4GB までです（短く切ってから追加してください）");
     return file;
   }
   if (file.type === "image/gif") return file; // アニメーションを残すため GIF はそのまま
@@ -1408,6 +1411,26 @@ async function preparePhoto(file) {
   );
 }
 
+// 95MB を超える動画は、サーバーが指定する大きさ（32MB）ずつ分けて送る。最後の応答を返す
+async function uploadLargeVideo(file, target, onProgress) {
+  const start = await fetch("/api/photo-uploads", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ contentType: file.type, size: file.size, eventId: target.eventId, day: target.day, title: target.title ?? "" }),
+  });
+  if (!start.ok) return start;
+  const { id, chunkSize } = await start.json();
+  for (let offset = 0; ; offset += chunkSize) {
+    onProgress(Math.floor((offset / file.size) * 100));
+    const res = await fetch(`/api/photo-uploads/${encodeURIComponent(id)}?offset=${offset}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file.slice(offset, offset + chunkSize),
+    });
+    if (!res.ok || offset + chunkSize >= file.size) return res;
+  }
+}
+
 // 写真を順にアップロードする。すべて成功したら true
 async function uploadPhotos(files, target, section) {
   const status = section.querySelector(".photo-status");
@@ -1417,12 +1440,14 @@ async function uploadPhotos(files, target, section) {
     try {
       const blob = await preparePhoto(file);
       if (!blob.type.startsWith("video/") && blob.size > MAX_PHOTO_BYTES) throw new Error("10MB を超えています");
-      const params = new URLSearchParams({ eventId: target.eventId, day: target.day, title: target.title ?? "" });
-      const res = await fetch(`/api/photos?${params}`, {
-        method: "POST",
-        headers: { "Content-Type": blob.type },
-        body: blob,
-      });
+      const label = `アップロード中… ${i + 1} / ${files.length}`;
+      const res = blob.size > MAX_VIDEO_BYTES
+        ? await uploadLargeVideo(blob, target, (pct) => { status.textContent = `${label}（${pct}%）`; })
+        : await fetch(`/api/photos?${new URLSearchParams({ eventId: target.eventId, day: target.day, title: target.title ?? "" })}`, {
+          method: "POST",
+          headers: { "Content-Type": blob.type },
+          body: blob,
+        });
       if (res.status === 401) {
         showAuth("login");
         return false;
@@ -1448,7 +1473,15 @@ function renderPhotoSection(section, list, { title, onFiles, previews = [] }) {
   }
   section.hidden = false;
   const head = el("div", { className: "photo-head" }, el("span", { textContent: title }));
-  const status = section.querySelector(".photo-status") ?? el("p", { className: "photo-status note", role: "status" });
+  let status = section.querySelector(".photo-status");
+  if (!status) {
+    status = el("p", { className: "photo-status note", role: "status", title: "タップで閉じる" });
+    // エラーはタップで消せる
+    status.addEventListener("click", () => {
+      status.textContent = "";
+      status.classList.remove("error");
+    });
+  }
 
   if (!state.google.photos) {
     section.replaceChildren(head, el("p", {

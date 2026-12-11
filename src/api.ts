@@ -1,6 +1,6 @@
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
 import { ALL, type BirthdayInput, type EventInput, HttpError, TAG_COLORS, type TaskPatch } from "./model";
-import { MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
+import { CHUNK_BYTES, MAX_LARGE_VIDEO_BYTES, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
 import type { TaskStore } from "./store";
 
 const json = (data: unknown, status = 200, setCookie?: string) =>
@@ -219,7 +219,14 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
   // 写真のアップロードだけは画像そのもの（フォームからは送れない Content-Type）を受け付ける
   const contentType = req.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase() ?? "";
   const isPhotoUpload = resource === "photos" && id === undefined && method === "POST";
-  if (isPhotoUpload ? !MEDIA_TYPES.includes(contentType) : method !== "GET" && contentType !== "application/json") {
+  // 大きな動画のかたまり（application/octet-stream もフォームからは送れない）
+  const isChunkUpload = resource === "photo-uploads" && id !== undefined && method === "PUT";
+  const badType = isPhotoUpload
+    ? !MEDIA_TYPES.includes(contentType)
+    : isChunkUpload
+      ? contentType !== "application/octet-stream"
+      : method !== "GET" && contentType !== "application/json";
+  if (badType) {
     await req.body?.pipeTo(new WritableStream()).catch(() => {}); // 読み切らずに応答すると接続が切れる
     throw new HttpError(415, isPhotoUpload ? "写真（JPEG / PNG / WebP / GIF）か動画（MP4 / MOV / WebM）を選んでください" : "Content-Type は application/json にしてください");
   }
@@ -376,6 +383,37 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       if (id !== undefined && method === "DELETE") {
         await store.photos.remove(id);
         return noContent();
+      }
+      break;
+
+    // 95MB を超える動画は、32MB ずつに分けて送る
+    case "photo-uploads":
+      if (id === undefined && method === "POST") {
+        const b = await readBody(req);
+        const type = typeof b.contentType === "string" ? b.contentType : "";
+        if (!VIDEO_TYPES.includes(type)) throw bad("動画（MP4 / MOV / WebM）を選んでください");
+        const size = Number(b.size);
+        if (!Number.isInteger(size) || size <= 0) throw bad("動画が空です");
+        if (size > MAX_LARGE_VIDEO_BYTES) throw new HttpError(413, "動画は 4GB 以下にしてください");
+        const eventId = typeof b.eventId === "string" ? b.eventId : "";
+        if (!eventId || eventId.length > 1024) throw bad("動画を付ける予定を指定してください");
+        const day = parseDate(b.day, "day");
+        const title = (typeof b.title === "string" ? b.title : "").slice(0, 200);
+        return json(await store.photos.startUpload(size, type, { eventId, day, title }, me.username), 201);
+      }
+      if (isChunkUpload) {
+        try {
+          const length = Number(req.headers.get("Content-Length"));
+          if (!Number.isInteger(length) || length <= 0 || length > CHUNK_BYTES || !req.body) throw bad("送るかたまりが空です");
+          const offset = Number(url.searchParams.get("offset"));
+          if (!Number.isInteger(offset) || offset < 0) throw bad("offset が正しくありません");
+          const photo = await store.photos.uploadChunk(id!, offset, req.body, length, me.username);
+          return photo ? json(photo, 201) : json({ received: offset + length });
+        } catch (e) {
+          // 本体を読み切らずに応答すると接続が切れるので、残りを読み捨てる
+          await req.body?.pipeTo(new WritableStream()).catch(() => {});
+          throw e;
+        }
       }
       break;
 

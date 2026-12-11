@@ -555,7 +555,7 @@ export class GoogleCalendar {
     body: ReadableStream, length: number, contentType: string, fileName: string, description: string,
     album: { eventId: string; title: string },
   ): Promise<{ item: MediaItem; albumId: string }> {
-    let albumId = await this.eventAlbum(album);
+    await this.eventAlbum(album);
     // 本体はメモリに読み込まず、そのまま Google に流す
     const res = await this.request(`${PHOTOS_API}/uploads`, {
       method: "POST",
@@ -567,7 +567,51 @@ export class GoogleCalendar {
       },
       body: body.pipeThrough(new FixedLengthStream(length)),
     });
-    const uploadToken = await res.text();
+    return this.addToEventAlbum(await res.text(), fileName, description, album);
+  }
+
+  // 大きな動画は分けて送る（Cloudflare が 1 回に受け付けるのは 100MB まで）。送り先の URL を返す
+  async startResumableUpload(contentType: string, size: number, fileName: string): Promise<string> {
+    this.requirePhotosLibrary();
+    const res = await this.request(`${PHOTOS_API}/uploads`, {
+      method: "POST",
+      headers: {
+        "X-Goog-Upload-Command": "start",
+        "X-Goog-Upload-Content-Type": contentType,
+        "X-Goog-Upload-Protocol": "resumable",
+        "X-Goog-Upload-Raw-Size": String(size),
+        "X-Goog-Upload-File-Name": encodeURIComponent(fileName),
+      },
+    });
+    await res.body?.cancel();
+    const uploadUrl = res.headers.get("X-Goog-Upload-URL");
+    if (!uploadUrl) throw new HttpError(502, "Google フォトへのアップロードを始められませんでした");
+    return uploadUrl;
+  }
+
+  // 1 かたまり送る。最後のかたまりのときは upload token を返す
+  async uploadChunk(uploadUrl: string, body: ReadableStream, length: number, offset: number, last: boolean): Promise<string | null> {
+    const res = await this.request(uploadUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "X-Goog-Upload-Command": last ? "upload, finalize" : "upload",
+        "X-Goog-Upload-Offset": String(offset),
+      },
+      body: body.pipeThrough(new FixedLengthStream(length)),
+    }, { notFound: "アップロードの期限が切れました。もう一度選び直してください" });
+    if (!last) {
+      await res.body?.cancel();
+      return null;
+    }
+    return res.text();
+  }
+
+  // 上げた写真・動画を予定のアルバムに入れる
+  async addToEventAlbum(
+    uploadToken: string, fileName: string, description: string, album: { eventId: string; title: string },
+  ): Promise<{ item: MediaItem; albumId: string }> {
+    let albumId = await this.eventAlbum(album);
 
     const create = (id: string) => this.photosCall<{
       newMediaItemResults?: { status?: { code?: number; message?: string }; mediaItem?: MediaItem }[];

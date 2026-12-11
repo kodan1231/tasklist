@@ -11,6 +11,10 @@ export const MEDIA_TYPES = [...IMAGE_TYPES, ...VIDEO_TYPES];
 export const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 // Cloudflare（無料プラン）が受け付けるリクエストは 100MB まで
 export const MAX_VIDEO_BYTES = 95 * 1024 * 1024;
+// それより大きな動画は分けて送る。1 かたまりの大きさ（Google が求める 256KB の倍数）と上限
+export const CHUNK_BYTES = 32 * 1024 * 1024;
+export const MAX_LARGE_VIDEO_BYTES = 4 * 1024 * 1024 * 1024;
+const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
 
 const EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif",
@@ -31,6 +35,22 @@ type PhotoRow = {
   created_at: number;
 };
 
+type UploadRow = {
+  id: string;
+  upload_url: string;
+  file_name: string;
+  content_type: string;
+  size: number;
+  received: number;
+  event_id: string;
+  day: string;
+  title: string;
+  uploaded_by: string;
+  created_at: number;
+};
+
+type Target = { eventId: string; day: string; title: string };
+
 const toPhoto = (r: PhotoRow): Photo => ({
   id: r.id,
   eventId: r.event_id,
@@ -42,6 +62,13 @@ const toPhoto = (r: PhotoRow): Photo => ({
   url: `/api/photos/${r.id}`,
   openUrl: r.file_url,
 });
+
+const fileName = (id: string, day: string, contentType: string) =>
+  `${day}_${id.slice(0, 8)}.${EXTENSIONS[contentType] ?? "bin"}`;
+// 説明に予定の日付とタイトルを入れておくと、Google フォトでも予定名で探せる
+const description = (t: Target) => [t.day, t.title].filter(Boolean).join(" ");
+// アルバムは予定ごと（タイトルは「日付 予定のタイトル」）
+const album = (t: Target) => ({ eventId: t.eventId, title: [t.day, t.title || "予定"].join(" ") });
 
 export class PhotoStore {
   constructor(private sql: SqlStorage, private google: GoogleCalendar) {}
@@ -75,6 +102,25 @@ export class PhotoStore {
     sql.exec("UPDATE photos SET album_id = (SELECT album_id FROM google WHERE id = 1) WHERE storage = 'photos'");
   }
 
+  // v10: 分けて送っている途中の動画
+  static migrateUploads(sql: SqlStorage) {
+    sql.exec(`
+      CREATE TABLE photo_uploads (
+        id TEXT PRIMARY KEY,
+        upload_url TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        received INTEGER NOT NULL,
+        event_id TEXT NOT NULL,
+        day TEXT NOT NULL,
+        title TEXT NOT NULL,
+        uploaded_by TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `);
+  }
+
   private row(id: string): PhotoRow {
     const row = this.sql.exec<PhotoRow>("SELECT * FROM photos WHERE id = ?", id).toArray()[0];
     if (!row) throw new HttpError(404, "写真が見つかりません");
@@ -98,18 +144,58 @@ export class PhotoStore {
     body: ReadableStream,
     size: number,
     contentType: string,
-    target: { eventId: string; day: string; title: string },
+    target: Target,
     uploadedBy: string,
   ): Promise<Photo> {
     const id = crypto.randomUUID();
-    const name = `${target.day}_${id.slice(0, 8)}.${EXTENSIONS[contentType] ?? "bin"}`;
-    // 説明に予定の日付とタイトルを入れておくと、Google フォトでも予定名で探せる
-    const description = [target.day, target.title].filter(Boolean).join(" ");
-    // アルバムは予定ごと（タイトルは「日付 予定のタイトル」）
-    const albumTitle = [target.day, target.title || "予定"].join(" ");
-    const { item, albumId } = await this.google.uploadMedia(body, size, contentType, name, description, {
-      eventId: target.eventId, title: albumTitle,
-    });
+    const name = fileName(id, target.day, contentType);
+    const { item, albumId } = await this.google.uploadMedia(body, size, contentType, name, description(target), album(target));
+    return this.insert(id, item, albumId, target, contentType, size, uploadedBy);
+  }
+
+  // 大きな動画を分けて送り始める。続きは uploadChunk で送る
+  async startUpload(size: number, contentType: string, target: Target, uploadedBy: string) {
+    const now = Date.now();
+    this.sql.exec("DELETE FROM photo_uploads WHERE created_at < ?", now - UPLOAD_TTL_MS);
+    const id = crypto.randomUUID();
+    const name = fileName(id, target.day, contentType);
+    const uploadUrl = await this.google.startResumableUpload(contentType, size, name);
+    this.sql.exec(
+      `INSERT INTO photo_uploads (id, upload_url, file_name, content_type, size, received, event_id, day, title, uploaded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)`,
+      id, uploadUrl, name, contentType, size, target.eventId, target.day, target.title, uploadedBy, now,
+    );
+    return { id, chunkSize: CHUNK_BYTES };
+  }
+
+  // 1 かたまり受け取って Google に流す。最後のかたまりで写真として登録して返す
+  async uploadChunk(id: string, offset: number, body: ReadableStream, length: number, uploadedBy: string): Promise<Photo | null> {
+    const u = this.sql.exec<UploadRow>("SELECT * FROM photo_uploads WHERE id = ?", id).toArray()[0];
+    if (!u || u.uploaded_by !== uploadedBy) throw new HttpError(404, "アップロードが見つかりません。もう一度選び直してください");
+    if (offset !== u.received) throw new HttpError(409, "送る順番がずれました。もう一度選び直してください");
+    const last = offset + length === u.size;
+    if (offset + length > u.size || (!last && length !== CHUNK_BYTES)) throw new HttpError(400, "送るかたまりの大きさが違います");
+    let token: string | null;
+    try {
+      token = await this.google.uploadChunk(u.upload_url, body, length, offset, last);
+    } catch (e) {
+      if (e instanceof HttpError && e.status === 404) this.sql.exec("DELETE FROM photo_uploads WHERE id = ?", id);
+      throw e;
+    }
+    if (!last) {
+      this.sql.exec("UPDATE photo_uploads SET received = ? WHERE id = ?", offset + length, id);
+      return null;
+    }
+    this.sql.exec("DELETE FROM photo_uploads WHERE id = ?", id);
+    const target = { eventId: u.event_id, day: u.day, title: u.title };
+    const { item, albumId } = await this.google.addToEventAlbum(token!, u.file_name, description(target), album(target));
+    return this.insert(u.id, item, albumId, target, u.content_type, u.size, uploadedBy);
+  }
+
+  private insert(
+    id: string, item: { id: string; productUrl: string }, albumId: string, target: Target,
+    contentType: string, size: number, uploadedBy: string,
+  ): Photo {
     const row: PhotoRow = {
       id,
       file_id: item.id,

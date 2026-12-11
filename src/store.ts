@@ -18,7 +18,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 9;
+const SCHEMA_VERSION = 10;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -175,6 +175,10 @@ export class TaskStore extends DurableObject<Env> {
       // v9: Google フォトのアルバムを予定ごとに作る
       GoogleCalendar.migrateEventAlbums(this.sql);
       PhotoStore.migrateAlbum(this.sql);
+    }
+    if (version < 10) {
+      // v10: 大きな動画を分けて送る
+      PhotoStore.migrateUploads(this.sql);
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
