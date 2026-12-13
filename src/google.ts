@@ -485,6 +485,10 @@ export class GoogleCalendar {
     else delete g.colorId;
   }
 
+  async getEvent(id: string): Promise<CalendarEvent> {
+    return this.toEvent(await this.call<GoogleEvent>("GET", this.eventsPath(id)));
+  }
+
   async createEvent(input: EventInput, memberColor: string | null): Promise<CalendarEvent> {
     const g: Partial<GoogleEvent> = {};
     this.applyInput(g, input, memberColor);

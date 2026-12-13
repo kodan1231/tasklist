@@ -1,5 +1,5 @@
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
-import { ALL, type BirthdayInput, type EventInput, HttpError, TAG_COLORS, type TaskPatch } from "./model";
+import { ALL, type BirthdayInput, type EventInput, HttpError, type Photo, TAG_COLORS, type TaskPatch } from "./model";
 import { CHUNK_BYTES, MAX_LARGE_VIDEO_BYTES, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
 import type { TaskStore } from "./store";
 
@@ -208,6 +208,17 @@ async function googleCallback(url: URL, store: TaskStore, me: string): Promise<R
   }
 }
 
+// 写真・動画の付け外しを履歴に残す（予定の名前は Google から取る。取れなければ日付だけ）
+async function recordPhoto(store: TaskStore, actor: string, action: "photo_add" | "photo_remove", photo: Photo) {
+  if (!photo.eventId) return;
+  const ev = await store.google.getEvent(photo.eventId).catch(() => null);
+  const fallback = {
+    title: "", allDay: true, start: photo.day, end: photo.day, location: "", note: "", members: [], link: "",
+    category: "", recurring: false,
+  };
+  store.history.record(actor, action, photo.eventId, null, ev ?? fallback, 1);
+}
+
 export async function handleApi(req: Request, store: TaskStore): Promise<Response> {
   const url = new URL(req.url);
   const [, resource, rawId, ...rest] = url.pathname.split("/").filter(Boolean);
@@ -336,16 +347,30 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       }
       if (id === undefined && method === "POST") {
         const input = parseEvent(await readBody(req), me.username);
-        return json(await store.google.createEvent(input, memberColor(store, input)), 201);
+        const created = await store.google.createEvent(input, memberColor(store, input));
+        store.history.record(me.username, "create", created.id, null, created);
+        return json(created, 201);
       }
       if (id !== undefined && method === "PUT") {
         const input = parseEvent(await readBody(req), me.username);
-        return json(await store.google.updateEvent(id, input, memberColor(store, input)));
+        const before = await store.google.getEvent(id).catch(() => null);
+        const updated = await store.google.updateEvent(id, input, memberColor(store, input));
+        store.history.record(me.username, "update", id, before, updated);
+        return json(updated);
       }
       if (id !== undefined && method === "DELETE") {
+        const before = await store.google.getEvent(id).catch(() => null);
         await store.google.deleteEvent(id);
         await store.photos.removeForEvent(id);
+        store.history.record(me.username, "delete", id, before, null);
         return noContent();
+      }
+      break;
+
+    case "history":
+      if (id === undefined && method === "GET") {
+        const b = Number(url.searchParams.get("before"));
+        return json(store.history.list(Number.isInteger(b) && b > 0 ? b : null));
       }
       break;
 
@@ -370,7 +395,9 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
           if (!eventId || eventId.length > 1024) throw bad("写真を付ける予定を指定してください");
           const day = parseDate(url.searchParams.get("day"), "day");
           const title = (url.searchParams.get("title") ?? "").slice(0, 200);
-          return json(await store.photos.add(req.body, size, contentType, { eventId, day, title }, me.username), 201);
+          const photo = await store.photos.add(req.body, size, contentType, { eventId, day, title }, me.username);
+          await recordPhoto(store, me.username, "photo_add", photo);
+          return json(photo, 201);
         } catch (e) {
           // 本体を読み切らずに応答すると接続が切れてエラーが届かないので、残りを読み捨てる
           await req.body?.pipeTo(new WritableStream()).catch(() => {});
@@ -381,7 +408,7 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
         return store.photos.get(id, { thumb: url.searchParams.has("thumb"), range: req.headers.get("Range") });
       }
       if (id !== undefined && method === "DELETE") {
-        await store.photos.remove(id);
+        await recordPhoto(store, me.username, "photo_remove", await store.photos.remove(id));
         return noContent();
       }
       break;
@@ -408,6 +435,7 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
           const offset = Number(url.searchParams.get("offset"));
           if (!Number.isInteger(offset) || offset < 0) throw bad("offset が正しくありません");
           const photo = await store.photos.uploadChunk(id!, offset, req.body, length, me.username);
+          if (photo) await recordPhoto(store, me.username, "photo_add", photo);
           return photo ? json(photo, 201) : json({ received: offset + length });
         } catch (e) {
           // 本体を読み切らずに応答すると接続が切れるので、残りを読み捨てる

@@ -467,6 +467,24 @@ textarea {
 .search-list .title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .search-list li.done .title { text-decoration: line-through; color: var(--muted); }
 #search-status { white-space: pre-line; }
+
+/* ---- 履歴 ---- */
+
+.history-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.history-list li.group { padding: 14px 0 4px; font-size: 0.8rem; font-weight: 700; color: var(--muted); }
+.history-list li.entry { padding: 10px 8px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.history-list li.entry:hover { background: var(--card); }
+.history-list .h-head { display: flex; align-items: baseline; gap: 8px; font-size: 0.8rem; color: var(--muted); }
+.history-list .h-head .h-action { color: var(--text); font-weight: 700; }
+.history-list .h-head .h-action.a-delete { color: var(--danger, #e5484d); }
+.history-list .h-head time { margin-left: auto; white-space: nowrap; }
+.history-list .h-title { margin-top: 4px; overflow-wrap: anywhere; }
+.history-list .h-title.deleted { text-decoration: line-through; color: var(--muted); }
+.history-list .h-when { font-size: 0.8rem; color: var(--muted); }
+.history-list .h-changes { margin: 4px 0 0; padding-left: 1.2em; font-size: 0.85rem; }
+.history-list .h-changes li { overflow-wrap: anywhere; }
+.history-list .h-changes .old { color: var(--muted); text-decoration: line-through; }
+#history-more { display: block; margin: 12px auto; }
 .cal-head button { padding: 4px 10px; white-space: nowrap; }
 .cal-filters { margin-left: auto; display: flex; gap: 4px; min-width: 0; }
 .cal-head select { padding: 4px 8px; font-size: 0.85rem; }

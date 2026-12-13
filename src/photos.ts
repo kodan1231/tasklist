@@ -245,10 +245,11 @@ export class PhotoStore {
     return new Response(res.body, { status: res.status, headers });
   }
 
-  async remove(id: string) {
+  async remove(id: string): Promise<Photo> {
     const row = this.row(id);
     await this.discard(row);
     this.sql.exec("DELETE FROM photos WHERE id = ?", id);
+    return toPhoto(row);
   }
 
   // 予定を削除したとき、その予定の写真も外す

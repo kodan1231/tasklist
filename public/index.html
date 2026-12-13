@@ -42,6 +42,7 @@
     <div class="topbar">
       <nav id="tabs" role="tablist">
         <button type="button" role="tab" data-view="calendar">カレンダー</button>
+        <button type="button" role="tab" data-view="history">履歴</button>
         <button type="button" role="tab" data-view="tasks">タスク</button>
       </nav>
       <div class="top-actions">
@@ -117,6 +118,13 @@
         </form>
         </div>
       </section>
+    </section>
+
+    <section id="history-view" hidden>
+      <p class="note">アプリで予定を追加・変更・削除したときと、写真・動画を付け外ししたときの記録です（Google カレンダーで直接変えたものは載りません）。</p>
+      <ul id="history-list" class="history-list"></ul>
+      <p id="history-status" class="note"></p>
+      <button id="history-more" type="button" hidden>もっと見る</button>
     </section>
 
     <section id="tasks-view" hidden>

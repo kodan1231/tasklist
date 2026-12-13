@@ -9,7 +9,8 @@ const COLORS = [
 const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], categories: [], sharedColor: null, google: { configured: false, connected: false } };
-let view = localStorage.getItem("view") === "tasks" ? "tasks" : "calendar";
+const VIEWS = ["calendar", "history", "tasks"];
+let view = VIEWS.includes(localStorage.getItem("view")) ? localStorage.getItem("view") : "calendar";
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
 let tagFilter = "all"; // "all" | "none" | タグ ID
@@ -247,6 +248,10 @@ function render() {
 function renderView() {
   $("#calendar-view").hidden = view !== "calendar";
   $("#tasks-view").hidden = view !== "tasks";
+  const historyHidden = $("#history-view").hidden;
+  $("#history-view").hidden = view !== "history";
+  // 履歴タブを開くたびに最新を取り直す
+  if (view === "history" && historyHidden && state.me) loadHistory();
   // カレンダーは画面の高さいっぱいに表示する（ページ全体はスクロールさせない）
   const calendarMode = view === "calendar";
   if (document.body.classList.contains("calendar-mode") !== calendarMode) {
@@ -265,6 +270,138 @@ $("#tabs").addEventListener("click", (e) => {
   localStorage.setItem("view", view);
   renderView();
 });
+
+// ---- 履歴 ----
+
+let historyEntries = [];
+let historyMore = false;
+let historyLoading = false;
+
+async function loadHistory(more = false) {
+  if (historyLoading) return;
+  historyLoading = true;
+  $("#history-status").textContent = "読み込み中…";
+  try {
+    const before = more && historyEntries.length ? `?before=${historyEntries.at(-1).id}` : "";
+    const res = await api(`/history${before}`);
+    historyEntries = more ? [...historyEntries, ...res.entries] : res.entries;
+    historyMore = res.more;
+    $("#history-status").textContent = historyEntries.length ? "" : "まだ履歴はありません";
+  } catch (e) {
+    $("#history-status").textContent = "";
+    showError(e);
+  }
+  historyLoading = false;
+  renderHistory();
+}
+
+$("#history-more").addEventListener("click", () => loadHistory(true));
+
+const HISTORY_ACTIONS = {
+  create: "予定を追加",
+  update: "予定を変更",
+  delete: "予定を削除",
+  photo_add: "写真・動画を追加",
+  photo_remove: "写真・動画を外した",
+};
+
+// "2026-12-10" → "12/10(木)"
+function shortDate(date) {
+  const d = new Date(`${date.slice(0, 10)}T00:00:00Z`);
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEKDAYS[d.getUTCDay()]})`;
+}
+
+// 予定の日時を 1 行で
+function snapshotWhen(s) {
+  if (s.allDay) return s.end && s.end !== s.start ? `${shortDate(s.start)}〜${shortDate(s.end)} 終日` : `${shortDate(s.start)} 終日`;
+  const sameDay = s.start.slice(0, 10) === s.end.slice(0, 10);
+  return `${shortDate(s.start)} ${s.start.slice(11, 16)}〜${sameDay ? "" : `${shortDate(s.end)} `}${s.end.slice(11, 16)}`;
+}
+
+const snapshotMembers = (s) => (s.members.length ? s.members.map(nameOf).join("・") : "未設定");
+const snapshotCategory = (s) =>
+  (s.members.length === 1 && state.categories.find((c) => c.id === s.category)?.name) || "予定";
+
+// 変わった項目（[項目名, 前, 後]。前後を出さない項目は null）
+function snapshotChanges(b, a) {
+  const changes = [];
+  const add = (label, x, y, show = true) => x !== y && changes.push([label, show ? x : null, show ? y : null]);
+  add("タイトル", b.title, a.title);
+  add("日時", snapshotWhen(b), snapshotWhen(a));
+  add("誰の予定", snapshotMembers(b), snapshotMembers(a));
+  add("分類", snapshotCategory(b), snapshotCategory(a));
+  add("場所", b.location || "なし", a.location || "なし");
+  add("URL", b.link || "なし", a.link || "なし");
+  add("メモ", b.note, a.note, false);
+  return changes;
+}
+
+function historyTime(at) {
+  const d = new Date(at);
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function historyDay(at) {
+  const d = new Date(at);
+  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  const date = d.toISOString().slice(0, 10);
+  if (date === today()) return "今日";
+  if (date === addDays(today(), -1)) return "昨日";
+  return date.slice(0, 4) === today().slice(0, 4) ? shortDate(date) : `${date.slice(0, 4)}年${shortDate(date)}`;
+}
+
+function renderHistory() {
+  const list = $("#history-list");
+  list.replaceChildren();
+  let lastDay = null;
+  for (const h of historyEntries) {
+    const day = historyDay(h.at);
+    if (day !== lastDay) {
+      list.append(el("li", { className: "group", textContent: day }));
+      lastDay = day;
+    }
+    const ev = h.after ?? h.before;
+    const photo = h.action === "photo_add" || h.action === "photo_remove";
+    let action = HISTORY_ACTIONS[h.action] ?? h.action;
+    if (photo && h.count > 1) action = action.replace("写真・動画を", `写真・動画を ${h.count} 件`);
+    const li = el("li", { className: "entry", tabIndex: 0 },
+      el("div", { className: "h-head" },
+        el("span", { textContent: nameOf(h.actor) }),
+        el("span", { className: `h-action a-${h.action}`, textContent: action }),
+        el("time", { textContent: historyTime(h.at) }),
+      ),
+    );
+    if (ev) {
+      li.append(
+        el("div", { className: `h-title${h.action === "delete" ? " deleted" : ""}`, textContent: ev.title || "（タイトルなし）" }),
+        el("div", { className: "h-when", textContent: photo && !ev.title ? shortDate(ev.start) : snapshotWhen(ev) }),
+      );
+    }
+    if (h.action === "update" && h.before && h.after) {
+      const changes = snapshotChanges(h.before, h.after);
+      if (changes.length) {
+        li.append(el("ul", { className: "h-changes" },
+          ...changes.map(([label, x, y]) => el("li", {},
+            `${label}: `,
+            ...(x === null ? ["変更"] : [el("span", { className: "old", textContent: x }), " → ", y]),
+          )),
+        ));
+      }
+    }
+    // 予定の日を開く（削除した予定は、その日を開くだけ）
+    const open = () => {
+      if (!ev) return;
+      view = "calendar";
+      localStorage.setItem("view", view);
+      renderView();
+      selectDay(ev.start.slice(0, 10));
+    };
+    li.addEventListener("click", open);
+    li.addEventListener("keydown", (e) => e.key === "Enter" && open());
+    list.append(li);
+  }
+  $("#history-more").hidden = !historyMore;
+}
 
 function renderNewTaskForm() {
   setOptions($("#assignee"), assigneeOptions(), $("#assignee").value || state.me);

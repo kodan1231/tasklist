@@ -4,6 +4,7 @@ import { SESSION_TTL_MS, hashPin, randomHex, safeEqual, sha256Hex } from "./auth
 import type { Env } from "./env";
 import { BirthdayStore } from "./birthdays";
 import { GoogleCalendar } from "./google";
+import { HistoryStore } from "./history";
 import { PhotoStore } from "./photos";
 import { ALL, type Category, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
 
@@ -18,7 +19,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -29,6 +30,7 @@ export class TaskStore extends DurableObject<Env> {
   readonly google: GoogleCalendar;
   readonly photos: PhotoStore;
   readonly birthdays: BirthdayStore;
+  readonly history: HistoryStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -37,6 +39,7 @@ export class TaskStore extends DurableObject<Env> {
     this.google = new GoogleCalendar(this.sql, env);
     this.photos = new PhotoStore(this.sql, this.google);
     this.birthdays = new BirthdayStore(this.sql);
+    this.history = new HistoryStore(this.sql);
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -179,6 +182,10 @@ export class TaskStore extends DurableObject<Env> {
     if (version < 10) {
       // v10: 大きな動画を分けて送る
       PhotoStore.migrateUploads(this.sql);
+    }
+    if (version < 11) {
+      // v11: 予定の変更履歴
+      HistoryStore.migrate(this.sql);
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
