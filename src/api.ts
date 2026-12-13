@@ -1,6 +1,7 @@
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
 import { ALL, type BirthdayInput, type EventInput, HttpError, type Photo, TAG_COLORS, type TaskPatch } from "./model";
 import { CHUNK_BYTES, MAX_LARGE_VIDEO_BYTES, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
+import { describe, type HistoryEntry } from "./history";
 import type { TaskStore } from "./store";
 
 const json = (data: unknown, status = 200, setCookie?: string) =>
@@ -208,6 +209,18 @@ async function googleCallback(url: URL, store: TaskStore, me: string): Promise<R
   }
 }
 
+// 予定の追加・変更・削除を、した人以外のメンバーの端末に通知する（写真・動画は通知しない）
+async function notify(store: TaskStore, entry: HistoryEntry | null, origin: string) {
+  if (!entry) return;
+  const others = store.members().map((m) => m.username).filter((u) => u !== entry.actor);
+  const nameOf = (u: string) => store.member(u)?.name ?? u;
+  try {
+    await store.push.send(others, { ...describe(entry, nameOf), tag: `event-${entry.eventId}`, url: "/?view=history" }, origin);
+  } catch (e) {
+    console.warn("通知の送信に失敗", e);
+  }
+}
+
 // 写真・動画の付け外しを履歴に残す（予定の名前は Google から取る。取れなければ日付だけ）
 async function recordPhoto(store: TaskStore, actor: string, action: "photo_add" | "photo_remove", photo: Photo) {
   if (!photo.eventId) return;
@@ -348,22 +361,49 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       if (id === undefined && method === "POST") {
         const input = parseEvent(await readBody(req), me.username);
         const created = await store.google.createEvent(input, memberColor(store, input));
-        store.history.record(me.username, "create", created.id, null, created);
+        await notify(store, store.history.record(me.username, "create", created.id, null, created), url.origin);
         return json(created, 201);
       }
       if (id !== undefined && method === "PUT") {
         const input = parseEvent(await readBody(req), me.username);
         const before = await store.google.getEvent(id).catch(() => null);
         const updated = await store.google.updateEvent(id, input, memberColor(store, input));
-        store.history.record(me.username, "update", id, before, updated);
+        await notify(store, store.history.record(me.username, "update", id, before, updated), url.origin);
         return json(updated);
       }
       if (id !== undefined && method === "DELETE") {
         const before = await store.google.getEvent(id).catch(() => null);
         await store.google.deleteEvent(id);
         await store.photos.removeForEvent(id);
-        store.history.record(me.username, "delete", id, before, null);
+        await notify(store, store.history.record(me.username, "delete", id, before, null), url.origin);
         return noContent();
+      }
+      break;
+
+    case "push":
+      if (id === "key" && method === "GET") {
+        return json({ publicKey: await store.push.publicKey(), registered: store.push.count(me.username) });
+      }
+      if (id === "subscribe" && method === "POST") {
+        const b = await readBody(req);
+        const keys = (b.keys ?? {}) as Record<string, unknown>;
+        if (typeof b.endpoint !== "string" || b.endpoint.length > 2000 || typeof keys.p256dh !== "string" || typeof keys.auth !== "string") {
+          throw bad("通知の登録内容が正しくありません");
+        }
+        store.push.subscribe(me.username, { endpoint: b.endpoint, p256dh: keys.p256dh, auth: keys.auth });
+        return noContent();
+      }
+      if (id === "unsubscribe" && method === "POST") {
+        const b = await readBody(req);
+        if (typeof b.endpoint !== "string") throw bad("endpoint を指定してください");
+        store.push.unsubscribe(me.username, b.endpoint);
+        return noContent();
+      }
+      // 自分の端末にテスト通知を送る
+      if (id === "test" && method === "POST") {
+        const sent = await store.push.send([me.username], { title: "2人の予定", body: "通知のテストです", tag: "test", url: "/?view=history" }, url.origin);
+        if (!sent) throw new HttpError(409, "この端末に通知を送れませんでした。通知をいったんオフにして、もう一度オンにしてください");
+        return json({ sent });
       }
       break;
 

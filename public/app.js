@@ -10,7 +10,10 @@ const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
 
 let state = { me: null, members: [], tags: [], tasks: [], birthdays: [], categories: [], sharedColor: null, google: { configured: false, connected: false } };
 const VIEWS = ["calendar", "history", "tasks"];
-let view = VIEWS.includes(localStorage.getItem("view")) ? localStorage.getItem("view") : "calendar";
+// 通知から開いたとき（/?view=history）はそのタブを開く
+const requestedView = new URLSearchParams(location.search).get("view");
+let view = [requestedView, localStorage.getItem("view")].find((v) => VIEWS.includes(v)) ?? "calendar";
+if (requestedView) history.replaceState(null, "", "/");
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
 let tagFilter = "all"; // "all" | "none" | タグ ID
@@ -114,6 +117,12 @@ $("#setup-form").addEventListener("submit", (e) => {
 
 $("#logout").addEventListener("click", async () => {
   try {
+    // ログアウトした端末には通知を送らない
+    const sub = pushSupported ? await currentSubscription().catch(() => null) : null;
+    if (sub) {
+      await api("/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
+      await sub.unsubscribe().catch(() => {});
+    }
     await api("/logout", { method: "POST" });
   } catch (e) {
     showError(e);
@@ -2014,7 +2023,111 @@ $("#bd-delete").addEventListener("click", async () => {
 
 $("#open-settings").addEventListener("click", () => {
   renderSettings();
+  renderPush();
   $("#settings").showModal();
+});
+
+// ---- プッシュ通知 ----
+
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("Service Worker の登録に失敗", e));
+  // アプリを開いたまま通知をタップしたら、履歴を見せる
+  navigator.serviceWorker.addEventListener("message", (e) => {
+    if (e.data?.type !== "open" || !state.me) return;
+    const target = new URL(e.data.url, location.origin).searchParams.get("view");
+    if (!VIEWS.includes(target)) return;
+    $("#settings").close();
+    view = target;
+    localStorage.setItem("view", view);
+    $("#history-view").hidden = true; // 開き直して最新を取る
+    renderView();
+  });
+}
+
+function urlBase64ToBytes(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (s.length % 4)) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function currentSubscription() {
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function renderPush() {
+  const status = $("#push-status");
+  for (const id of ["#push-on", "#push-off", "#push-test"]) $(id).hidden = true;
+  if (!pushSupported) {
+    status.textContent = isIOS && !isStandalone
+      ? "iPhone で通知を受け取るには、Safari の共有ボタンから「ホーム画面に追加」をして、ホーム画面のアイコンからこのアプリを開いてください（iOS 16.4 以降）。"
+      : "このブラウザは通知に対応していません。";
+    return;
+  }
+  if (Notification.permission === "denied") {
+    status.textContent = "通知がブロックされています。端末（ブラウザ）の設定でこのアプリの通知を許可してください。";
+    return;
+  }
+  status.textContent = "確認中…";
+  try {
+    const sub = await currentSubscription();
+    const on = Boolean(sub) && Notification.permission === "granted";
+    status.textContent = on
+      ? "この端末で通知を受け取ります。ほかのメンバーが予定を追加・変更・削除したときに届きます。"
+      : "この端末では通知を受け取っていません。";
+    $("#push-on").hidden = on;
+    $("#push-off").hidden = !on;
+    $("#push-test").hidden = !on;
+  } catch (e) {
+    status.textContent = `通知の状態を確認できませんでした: ${e.message}`;
+  }
+}
+
+$("#push-on").addEventListener("click", async () => {
+  try {
+    // 許可を求めるダイアログは、ボタンを押した直後に出す必要がある
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      await renderPush();
+      return;
+    }
+    const { publicKey } = await api("/push/key");
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) ??
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToBytes(publicKey) }));
+    await api("/push/subscribe", { method: "POST", body: JSON.stringify(sub.toJSON()) });
+  } catch (e) {
+    showError(e);
+  }
+  await renderPush();
+});
+
+$("#push-off").addEventListener("click", async () => {
+  try {
+    const sub = await currentSubscription();
+    if (sub) {
+      await api("/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe();
+    }
+  } catch (e) {
+    showError(e);
+  }
+  await renderPush();
+});
+
+$("#push-test").addEventListener("click", async () => {
+  try {
+    // サーバー側の登録が消えていたら登録し直す
+    const sub = await currentSubscription();
+    if (sub) await api("/push/subscribe", { method: "POST", body: JSON.stringify(sub.toJSON()) });
+    await api("/push/test", { method: "POST" });
+    $("#push-status").textContent = "テスト通知を送りました。数秒たっても届かなければ、端末の通知設定を確認してください。";
+  } catch (e) {
+    showError(e);
+  }
 });
 
 $("#new-member").addEventListener("submit", async (e) => {

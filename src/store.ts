@@ -6,6 +6,7 @@ import { BirthdayStore } from "./birthdays";
 import { GoogleCalendar } from "./google";
 import { HistoryStore } from "./history";
 import { PhotoStore } from "./photos";
+import { PushStore } from "./push";
 import { ALL, type Category, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
 
 type MemberCols = { username: string; name: string; color: string };
@@ -19,7 +20,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -31,6 +32,7 @@ export class TaskStore extends DurableObject<Env> {
   readonly photos: PhotoStore;
   readonly birthdays: BirthdayStore;
   readonly history: HistoryStore;
+  readonly push: PushStore;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -40,6 +42,7 @@ export class TaskStore extends DurableObject<Env> {
     this.photos = new PhotoStore(this.sql, this.google);
     this.birthdays = new BirthdayStore(this.sql);
     this.history = new HistoryStore(this.sql);
+    this.push = new PushStore(this.sql);
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -186,6 +189,10 @@ export class TaskStore extends DurableObject<Env> {
     if (version < 11) {
       // v11: 予定の変更履歴
       HistoryStore.migrate(this.sql);
+    }
+    if (version < 12) {
+      // v12: プッシュ通知の登録
+      PushStore.migrate(this.sql);
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
@@ -358,6 +365,7 @@ export class TaskStore extends DurableObject<Env> {
     this.sql.exec("DELETE FROM completions WHERE member = ?", username);
     this.sql.exec("DELETE FROM sessions WHERE username = ?", username);
     this.sql.exec("DELETE FROM category_colors WHERE member = ?", username);
+    this.push.removeMember(username);
     this.sql.exec("DELETE FROM members WHERE username = ?", username);
   }
 

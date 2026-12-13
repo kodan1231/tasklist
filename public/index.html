@@ -4,6 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>2人の予定</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon-192.png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-title" content="2人の予定">
+  <meta name="theme-color" content="#15171a">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -253,6 +258,16 @@
     <section>
       <h3>Google カレンダー</h3>
       <div id="google-settings"></div>
+    </section>
+
+    <section>
+      <h3>通知</h3>
+      <p id="push-status" class="note"></p>
+      <div class="push-actions">
+        <button id="push-on" type="button" hidden>この端末で通知を受け取る</button>
+        <button id="push-test" type="button" hidden>テスト通知を送る</button>
+        <button id="push-off" type="button" hidden>この端末の通知を止める</button>
+      </div>
     </section>
 
     <section>
