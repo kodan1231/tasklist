@@ -534,6 +534,7 @@ textarea {
 }
 .wd-0 .num, .cal-weekday.wd-0 { color: var(--c-red); }
 .wd-6 .num, .cal-weekday.wd-6 { color: var(--c-blue); }
+.cal-cell.holiday .num { color: var(--c-red); }
 
 .cal-cell {
   display: flex;
@@ -746,7 +747,17 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 
 /* ---- 写真 ---- */
 
-.cell-head { display: flex; align-items: center; justify-content: space-between; }
+.cell-head { display: flex; align-items: center; justify-content: space-between; gap: 2px; min-width: 0; }
+/* 祝日名は日付の横に小さく。入りきらない分は切る */
+.holiday-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 0.6rem;
+  line-height: 1;
+  color: var(--c-red);
+}
 .cal-photo { font-size: 0.65rem; line-height: 1; }
 .photo-count { font-size: 0.75rem; color: var(--muted); }
 

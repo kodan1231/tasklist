@@ -522,6 +522,69 @@ function addDays(date, days) {
 }
 
 const weekday = (date) => new Date(`${date}T00:00:00Z`).getUTCDay();
+// ---- 日本の祝日（法律のルールから計算する。2000〜2099 年） ----
+
+const holidayCache = new Map();
+
+function holidaysOf(year) {
+  if (holidayCache.has(year)) return holidayCache.get(year);
+  const map = new Map();
+  const ymd = (m, d) => `${year}-${pad2(m)}-${pad2(d)}`;
+  const set = (m, d, name) => map.set(ymd(m, d), name);
+  // その月の第 n 月曜日
+  const monday = (m, n) => {
+    const first = new Date(Date.UTC(year, m - 1, 1)).getUTCDay();
+    return 1 + ((8 - first) % 7) + (n - 1) * 7;
+  };
+  const equinox = (base) => Math.floor(base + 0.242194 * (year - 1980) - Math.floor((year - 1980) / 4));
+
+  set(1, 1, "元日");
+  set(1, monday(1, 2), "成人の日");
+  set(2, 11, "建国記念の日");
+  if (year >= 2020) set(2, 23, "天皇誕生日");
+  set(3, equinox(20.8431), "春分の日");
+  set(4, 29, year >= 2007 ? "昭和の日" : "みどりの日");
+  set(5, 3, "憲法記念日");
+  if (year >= 2007) set(5, 4, "みどりの日");
+  set(5, 5, "こどもの日");
+  // 東京オリンピックの年は日付が動いた
+  if (year === 2020) set(7, 23, "海の日");
+  else if (year === 2021) set(7, 22, "海の日");
+  else set(7, year >= 2003 ? monday(7, 3) : 20, "海の日");
+  if (year === 2020) set(8, 10, "山の日");
+  else if (year === 2021) set(8, 8, "山の日");
+  else if (year >= 2016) set(8, 11, "山の日");
+  set(9, year >= 2003 ? monday(9, 3) : 15, "敬老の日");
+  set(9, equinox(23.2488), "秋分の日");
+  if (year === 2020) set(7, 24, "スポーツの日");
+  else if (year === 2021) set(7, 23, "スポーツの日");
+  else set(10, monday(10, 2), year >= 2020 ? "スポーツの日" : "体育の日");
+  set(11, 3, "文化の日");
+  set(11, 23, "勤労感謝の日");
+  if (year <= 2018) set(12, 23, "天皇誕生日");
+  if (year === 2019) {
+    set(5, 1, "天皇の即位の日");
+    set(10, 22, "即位礼正殿の儀");
+  }
+
+  // 振替休日：祝日が日曜日なら、その後の祝日でない最初の日
+  for (const date of [...map.keys()].sort()) {
+    if (weekday(date) !== 0) continue;
+    let d = addDays(date, 1);
+    while (map.has(d)) d = addDays(d, 1);
+    map.set(d, "振替休日");
+  }
+  // 国民の休日：祝日にはさまれた平日
+  for (const date of [...map.keys()].sort()) {
+    const next = addDays(date, 1);
+    if (!map.has(next) && map.has(addDays(date, 2)) && weekday(next) !== 0) map.set(next, "国民の休日");
+  }
+  holidayCache.set(year, map);
+  return map;
+}
+
+const holidayName = (date) => holidaysOf(Number(date.slice(0, 4))).get(date) ?? null;
+
 const formatDay = (date) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日（${WEEKDAYS[weekday(date)]}）`;
 
 // 表示する 6 週間（日曜はじまり）
@@ -754,22 +817,25 @@ function renderCalendar() {
     for (const day of days) {
       const items = byDay.get(day) ?? { events: [], tasks: [], birthdays: [] };
       const photoCount = photoCountOnDay(items.events);
+      const holiday = holidayName(day);
       const cell = el("button", {
         type: "button",
         className: [
           "cal-cell",
           `wd-${weekday(day)}`,
+          holiday && "holiday",
           day.slice(0, 7) !== month && "other-month",
           day === now && "today",
           day === selectedDay && "selected",
         ].filter(Boolean).join(" "),
       }, el("span", { className: "cell-head" },
         el("span", { className: "num", textContent: Number(day.slice(8, 10)) }),
+        holiday ? el("span", { className: "holiday-name", textContent: holiday }) : "",
         photoCount > 0 ? el("span", { className: "cal-photo", textContent: "📷" }) : "",
       ));
       cell.setAttribute(
         "aria-label",
-        `${formatDay(day)}${items.birthdays.map((b) => ` ${birthdayLabel(b, day)}`).join("")} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
+        `${formatDay(day)}${holiday ? ` ${holiday}` : ""}${items.birthdays.map((b) => ` ${birthdayLabel(b, day)}`).join("")} 予定 ${items.events.length} 件、タスク ${items.tasks.length} 件${photoCount ? `、写真 ${photoCount} 枚` : ""}`,
       );
       // もう一度同じ日をタップしたらパネルを閉じる
       cell.addEventListener("click", () => (day === selectedDay && sheetOpen ? closeSheet() : selectDay(day)));
@@ -940,7 +1006,8 @@ addEventListener("resize", () => {
 });
 
 function renderDayPanel(items = { events: [], tasks: [], birthdays: [] }) {
-  $("#day-title").textContent = formatDay(selectedDay);
+  const holiday = holidayName(selectedDay);
+  $("#day-title").textContent = holiday ? `${formatDay(selectedDay)} ${holiday}` : formatDay(selectedDay);
   const add = $("#add-event");
   add.disabled = !state.google.connected;
   add.title = state.google.connected ? "" : "Google カレンダーを接続すると予定を追加できます";
