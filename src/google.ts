@@ -333,7 +333,10 @@ export class GoogleCalendar {
       throw new HttpError(507, "Google ドライブの容量がいっぱいです");
     }
     if (res.status === 429 || (res.status === 403 && /rateLimitExceeded|quotaExceeded/.test(reason ?? ""))) {
-      throw new HttpError(429, "Google の利用制限に達しました。しばらくしてからもう一度お試しください");
+      // どの制限か（1 分あたり・1 日あたりなど）がわかるよう、Google の説明も付ける
+      console.warn("Google rate limit", new URL(url).pathname, res.status, JSON.stringify(data.error ?? {}));
+      const detail = data.error?.message ? `（${data.error.message}）` : "";
+      throw new HttpError(429, `Google の利用制限に達しました。しばらくしてからもう一度お試しください${detail}`);
     }
     if (res.status === 403) throw new HttpError(403, "このカレンダーを変更する権限がありません");
     throw new HttpError(502, `Google のエラー: ${data.error?.message ?? res.status}`);
