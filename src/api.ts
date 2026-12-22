@@ -436,7 +436,8 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
           const day = parseDate(url.searchParams.get("day"), "day");
           const title = (url.searchParams.get("title") ?? "").slice(0, 200);
           const photo = await store.photos.add(req.body, size, contentType, { eventId, day, title }, me.username);
-          await recordPhoto(store, me.username, "photo_add", photo);
+          // 以前の写真をまとめて取り込むとき（history=0）は、履歴を埋めないよう記録しない
+          if (url.searchParams.get("history") !== "0") await recordPhoto(store, me.username, "photo_add", photo);
           return json(photo, 201);
         } catch (e) {
           // 本体を読み切らずに応答すると接続が切れてエラーが届かないので、残りを読み捨てる
