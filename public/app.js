@@ -78,6 +78,7 @@ function showAuth(mode) {
   $("#settings").close();
   $("#event-dialog").close();
   $("#app").hidden = true;
+  $("#tabs").hidden = true;
   $("#auth").hidden = false;
   $("#login-form").hidden = mode !== "login";
   $("#setup-form").hidden = mode !== "setup";
@@ -88,6 +89,7 @@ function showAuth(mode) {
 async function enterApp() {
   $("#auth").hidden = true;
   $("#app").hidden = false;
+  $("#tabs").hidden = false;
   await load();
 }
 
@@ -267,8 +269,9 @@ function renderView() {
     document.body.classList.toggle("calendar-mode", calendarMode);
     if (calendarMode) renderCalendar();
   }
-  for (const b of document.querySelectorAll("#tabs button")) {
-    b.setAttribute("aria-selected", String(b.dataset.view === view));
+  for (const b of document.querySelectorAll("#tabs button[data-view]")) {
+    if (b.dataset.view === view) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
   }
 }
 

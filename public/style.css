@@ -349,16 +349,50 @@ textarea {
   resize: vertical;
 }
 
-/* ---- タブ ---- */
+/* ---- 下のメニュー（スマホアプリのように画面の下にいつも出す） ---- */
 
-.topbar {
+:root { --nav-h: calc(56px + env(safe-area-inset-bottom)); }
+body:has(#tabs:not([hidden])) main { padding-bottom: calc(var(--nav-h) + 16px); }
+.bottom-nav {
+  position: fixed;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--nav-h);
   display: flex;
-  align-items: center;
-  margin-bottom: 16px;
-  border-bottom: 1px solid var(--border);
+  justify-content: center;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--card);
+  border-top: 1px solid var(--border);
 }
-#tabs { display: flex; gap: 4px; flex: 1; }
-.top-actions { display: flex; align-items: center; gap: 2px; }
+.bottom-nav button {
+  flex: 1;
+  max-width: 170px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+.bottom-nav button[aria-current="page"] { color: var(--accent); font-weight: 600; }
+.bottom-nav svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.cal-tools { display: flex; align-items: center; margin-left: auto; }
+
 .icon-button {
   display: inline-flex;
   align-items: center;
@@ -381,16 +415,6 @@ textarea {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-#tabs button {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: none;
-  color: var(--muted);
-  padding: 8px 16px;
-  font-weight: 600;
-}
-#tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 
 /* ---- カレンダー ---- */
 
@@ -591,7 +615,7 @@ textarea {
 /* ---- カレンダーを画面の高さいっぱいに ---- */
 
 body.calendar-mode { overflow: hidden; }
-body.calendar-mode #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding-bottom: 8px; }
+body.calendar-mode #app { height: 100vh; height: 100dvh; display: flex; flex-direction: column; padding-bottom: calc(var(--nav-h) + 8px); }
 body.calendar-mode #calendar-view,
 body.calendar-mode #calendar-main,
 .cal-grid-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -621,13 +645,13 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .day-sheet {
   position: fixed;
   z-index: 30;
-  bottom: 0;
+  bottom: var(--nav-h); /* 下のメニューの上に出す */
   left: 50%;
   width: min(680px, 100%);
   height: var(--sheet-h);
   display: flex;
   flex-direction: column;
-  padding: 10px 16px calc(8px + env(safe-area-inset-bottom));
+  padding: 10px 16px 8px;
   background: var(--card);
   border: 1px solid var(--border);
   border-bottom: none;
@@ -863,7 +887,7 @@ dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12p
 @media (max-width: 480px) {
   main { padding: 8px 8px 24px; }
   .cal-cell { padding: 2px 0; }
-  .day-sheet { padding: 8px 10px calc(6px + env(safe-area-inset-bottom)); }
+  .day-sheet { padding: 8px 10px 6px; }
   .cal-week-items { --lane: 14px; top: 19px; row-gap: 1px; }
   .cal-item { margin: 0 1px; font-size: 0.62rem; padding: 0 1px; letter-spacing: -0.02em; border-radius: 2px; }
   .cal-more { font-size: 0.6rem; padding: 0 2px; }

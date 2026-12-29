@@ -44,25 +44,6 @@
   </section>
 
   <main id="app" hidden>
-    <div class="topbar">
-      <nav id="tabs" role="tablist">
-        <button type="button" role="tab" data-view="calendar">カレンダー</button>
-        <button type="button" role="tab" data-view="history">履歴</button>
-        <button type="button" role="tab" data-view="tasks">タスク</button>
-      </nav>
-      <div class="top-actions">
-        <button id="open-search" type="button" class="icon-button" aria-label="検索" aria-expanded="false" title="検索">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
-        </button>
-        <a id="open-album" class="icon-button" target="_blank" rel="noopener" aria-label="写真・動画（Google フォト）" title="写真・動画（Google フォト）" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>
-        </a>
-        <button id="open-settings" type="button" class="icon-button" aria-label="設定" title="設定">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-        </button>
-      </div>
-    </div>
-
     <p id="error" class="error" role="alert" hidden></p>
 
     <section id="calendar-view" hidden>
@@ -94,6 +75,14 @@
         </div>
         <button id="cal-next" type="button" aria-label="次の月">›</button>
         <button id="cal-today" type="button">今日</button>
+        <div class="cal-tools">
+          <button id="open-search" type="button" class="icon-button" aria-label="検索" aria-expanded="false" title="検索">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+        </button>
+          <a id="open-album" class="icon-button" target="_blank" rel="noopener" aria-label="写真・動画（Google フォト）" title="写真・動画（Google フォト）" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>
+        </a>
+        </div>
         <div class="cal-filters">
           <select id="cal-filter" aria-label="誰の予定"></select>
           <select id="cal-cat-filter" aria-label="分類"></select>
@@ -159,6 +148,26 @@
     <p id="empty" hidden>タスクはありません</p>
     </section>
   </main>
+
+  <!-- スマホアプリのように画面の下にいつも出すメニュー -->
+  <nav id="tabs" class="bottom-nav" aria-label="メニュー" hidden>
+    <button type="button" data-view="calendar">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+      <span>カレンダー</span>
+    </button>
+    <button type="button" data-view="history">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></svg>
+      <span>履歴</span>
+    </button>
+    <button type="button" data-view="tasks">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 2 2 3-3M4 13l2 2 3-3M4 20l2 2 3-3"/><path d="M12 7h8M12 14h8M12 21h8"/></svg>
+      <span>タスク</span>
+    </button>
+    <button id="open-settings" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      <span>設定</span>
+    </button>
+  </nav>
 
   <dialog id="photo-viewer" class="photo-viewer">
     <form method="dialog" class="dialog-head">
