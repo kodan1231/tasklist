@@ -20,7 +20,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -201,6 +201,18 @@ export class TaskStore extends DurableObject<Env> {
       for (const { id } of plain) {
         this.sql.exec("DELETE FROM category_colors WHERE category_id = ?", id);
         this.sql.exec("DELETE FROM categories WHERE id = ?", id);
+      }
+    }
+    if (version < 14) {
+      // v14: 「掃除」は「仕事」にまとめる。Google カレンダーの予定に残る「掃除」の ID は、読むときに「仕事」に読み替える
+      const idOf = (name: string) =>
+        this.sql.exec<{ id: string }>("SELECT id FROM categories WHERE name = ?", name).toArray()[0]?.id;
+      const work = idOf("仕事");
+      const cleaning = idOf("掃除");
+      if (work && cleaning) {
+        GoogleCalendar.addCategoryAlias(this.sql, cleaning, work);
+        this.sql.exec("DELETE FROM category_colors WHERE category_id = ?", cleaning);
+        this.sql.exec("DELETE FROM categories WHERE id = ?", cleaning);
       }
     }
     this.sql.exec(

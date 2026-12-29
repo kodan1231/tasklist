@@ -385,6 +385,25 @@ export class GoogleCalendar {
     return attachments ? `${path}?supportsAttachments=true` : path;
   }
 
+  // 消してほかの分類にまとめた分類の ID → まとめ先の ID
+  static addCategoryAlias(sql: SqlStorage, from: string, to: string) {
+    const aliases = GoogleCalendar.readAliases(sql);
+    aliases[from] = to;
+    sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('category_aliases', ?)", JSON.stringify(aliases));
+  }
+
+  private static readAliases(sql: SqlStorage): Record<string, string> {
+    const row = sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'category_aliases'").toArray()[0];
+    return row ? JSON.parse(row.value) : {};
+  }
+
+  private aliases: Record<string, string> | null = null;
+
+  private categoryOf(id: string): string {
+    this.aliases ??= GoogleCalendar.readAliases(this.sql);
+    return this.aliases[id] ?? id;
+  }
+
   private toEvent(g: GoogleEvent): CalendarEvent {
     const allDay = Boolean(g.start.date);
     return {
@@ -396,7 +415,7 @@ export class GoogleCalendar {
       end: allDay ? addDays(g.end.date!, -1) : toLocal(g.end.dateTime!),
       location: g.location ?? "",
       link: g.extendedProperties?.private?.[LINK_KEY] ?? g.source?.url ?? "",
-      category: g.extendedProperties?.private?.[CATEGORY_KEY] ?? "",
+      category: this.categoryOf(g.extendedProperties?.private?.[CATEGORY_KEY] ?? ""),
       note: g.description ?? "",
       members: (g.extendedProperties?.private?.[MEMBER_KEY] ?? "").split(",").filter(Boolean),
       recurring: Boolean(g.recurringEventId),

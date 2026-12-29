@@ -671,6 +671,29 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .link-field input { flex: 1; min-width: 0; }
 .link-open { font-size: 0.85rem; color: var(--c-blue); white-space: nowrap; padding: 0 4px; }
 .map-preview { display: flex; flex-direction: column; gap: 4px; }
+.place-input { position: relative; display: flex; flex-direction: column; }
+.place-list {
+  position: absolute;
+  z-index: 5;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin: 2px 0 0;
+  padding: 4px 0;
+  list-style: none;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
+  max-height: 260px;
+  overflow-y: auto;
+}
+.place-list li { display: flex; flex-direction: column; padding: 8px 12px; cursor: pointer; }
+.place-list li + li { border-top: 1px solid var(--border); }
+.place-list li:hover, .place-list li:focus { background: rgb(0 0 0 / 0.05); }
+.place-name { font-weight: 600; }
+.place-detail { font-size: 0.8rem; color: var(--muted); }
+.place-list .place-error { cursor: default; font-size: 0.85rem; color: var(--c-red); }
 .map-preview iframe {
   width: 100%;
   height: 200px;
@@ -695,6 +718,16 @@ body.sheet-open #calendar-view { padding-bottom: var(--sheet-h); }
 .extras .extra:hover { color: var(--c-blue); text-decoration: underline; }
 
 .category-field select { color: var(--c); font-weight: 600; }
+/* 分類の見出しと選択欄は 1 行に並べる */
+.event-form label.category-field { flex-direction: row; align-items: center; gap: 8px; }
+.event-form label.category-field[hidden] { display: none; }
+.category-field select { flex: 1; min-width: 0; }
+/* 場所・URL・メモを出すボタン */
+.ev-more { display: flex; flex-wrap: wrap; gap: 6px; }
+.ev-more[hidden], .ev-more button[hidden] { display: none; }
+.ev-more button { padding: 6px 12px; font-size: 0.85rem; color: var(--muted); }
+.note-field { display: flex; flex-direction: column; }
+.place-field[hidden], .link-field[hidden], .note-field[hidden] { display: none; }
 .member-field { border: none; margin: 0; padding: 0; min-width: 0; }
 .member-field legend { padding: 0; margin-bottom: 6px; font-size: 0.85rem; color: var(--muted); }
 /* 誰の予定は 1 列に並べる（入りきらなければ横にスクロール） */

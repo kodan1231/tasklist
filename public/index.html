@@ -205,18 +205,29 @@
       <label id="ev-category-field" class="category-field" hidden>分類
         <select id="ev-category"></select>
       </label>
-      <div class="place-field">
-        <input id="ev-location" type="text" placeholder="場所（住所・お店の名前など）" maxlength="300" autocomplete="off">
+      <div id="ev-more" class="ev-more">
+        <button type="button" data-field="place">＋ 場所</button>
+        <button type="button" data-field="link">＋ URL</button>
+        <button type="button" data-field="note">＋ メモ</button>
+      </div>
+      <div id="ev-place-field" class="place-field" hidden>
+        <div class="place-input">
+        <input id="ev-location" type="text" placeholder="場所（住所・お店の名前など）" maxlength="300" autocomplete="off"
+          role="combobox" aria-autocomplete="list" aria-controls="ev-place-list" aria-expanded="false">
+        <ul id="ev-place-list" class="place-list" role="listbox" aria-label="場所の候補" hidden></ul>
+        </div>
         <div id="ev-map" class="map-preview" hidden>
           <iframe id="ev-map-frame" title="地図" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
           <a id="ev-map-open" target="_blank" rel="noopener">Google マップで開く</a>
         </div>
       </div>
-      <div class="link-field">
+      <div id="ev-link-field" class="link-field" hidden>
         <input id="ev-link" type="url" placeholder="URL（予約ページ・お店のサイトなど）" maxlength="1000" autocomplete="off" inputmode="url">
         <a id="ev-link-open" class="link-open" target="_blank" rel="noopener" hidden>開く</a>
       </div>
-      <textarea id="ev-note" placeholder="メモ" maxlength="4000" rows="3"></textarea>
+      <div id="ev-note-field" class="note-field" hidden>
+        <textarea id="ev-note" placeholder="メモ" maxlength="4000" rows="3"></textarea>
+      </div>
       <div id="ev-photos-section" class="photo-section" hidden></div>
       <p id="ev-recurring" class="note" hidden>繰り返し予定のうち、この回だけを変更・削除します。</p>
       <p id="ev-error" class="error" role="alert"></p>

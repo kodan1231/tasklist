@@ -1310,10 +1310,14 @@ function openEventDialog(ev, day = selectedDay) {
   $("#event-dialog-title").textContent = ev ? "予定を編集" : "予定を追加";
   $("#ev-title").value = ev?.title ?? "";
   $("#ev-allday").checked = ev?.allDay ?? false;
+  // 新しい予定は、今の時刻のすぐ後の正時から 1 時間（21:42 なら 22:00〜23:00）
+  const nowHour = new Date().getHours() + (new Date().getMinutes() > 0 ? 1 : 0);
+  const startHour = Math.min(nowHour, 23);
+  const pad = (n) => String(n).padStart(2, "0");
   $("#ev-start-date").value = ev ? ev.start.slice(0, 10) : day;
-  $("#ev-end-date").value = ev ? ev.end.slice(0, 10) : day;
-  setTimeSelect($("#ev-start-time"), ev && !ev.allDay ? ev.start.slice(11, 16) : "10:00");
-  setTimeSelect($("#ev-end-time"), ev && !ev.allDay ? ev.end.slice(11, 16) : "11:00");
+  $("#ev-end-date").value = ev ? ev.end.slice(0, 10) : startHour === 23 ? addDays(day, 1) : day;
+  setTimeSelect($("#ev-start-time"), ev && !ev.allDay ? ev.start.slice(11, 16) : `${pad(startHour)}:00`);
+  setTimeSelect($("#ev-end-time"), ev && !ev.allDay ? ev.end.slice(11, 16) : `${pad((startHour + 1) % 24)}:00`);
   rememberStart();
   // 新しい予定と、Google 側で作られた予定（未設定）は、ログインしている人を選んだ状態にする
   const selected = ev ? eventMembers(ev) : [];
@@ -1332,6 +1336,8 @@ function openEventDialog(ev, day = selectedDay) {
   updateMapPreview(true);
   updateLinkOpen();
   $("#ev-note").value = ev?.note ?? "";
+  // 場所・URL・メモは、入っているときだけ最初から出す。空ならボタンを押したときに出す
+  for (const name of OPTIONAL_FIELDS) showOptionalField(name, Boolean(fieldInput(name).value.trim()));
   $("#ev-recurring").hidden = !ev?.recurring;
   // 繰り返し予定の 1 回分は、繰り返しを変えられない
   $("#ev-repeat-field").hidden = Boolean(ev?.recurring);
@@ -1568,7 +1574,10 @@ function updateLinkOpen() {
   $("#ev-link-open").href = isUrl(link) ? link : "#";
 }
 
-$("#ev-location").addEventListener("input", () => updateMapPreview());
+$("#ev-location").addEventListener("input", () => {
+  updateMapPreview();
+  suggestPlaces();
+});
 $("#ev-location").addEventListener("change", () => updateMapPreview(true));
 $("#ev-link").addEventListener("input", updateLinkOpen);
 $("#event-dialog").addEventListener("close", () => {
@@ -1576,7 +1585,94 @@ $("#event-dialog").addEventListener("close", () => {
   clearTimeout(mapTimer);
   mapShown = "";
   $("#ev-map-frame").removeAttribute("src");
+  hidePlaces();
 });
+
+// ---- 場所・URL・メモ（必要なときだけ出す） ----
+
+const OPTIONAL_FIELDS = ["place", "link", "note"];
+const fieldInput = (name) => $({ place: "#ev-location", link: "#ev-link", note: "#ev-note" }[name]);
+
+function showOptionalField(name, shown) {
+  $(`#ev-${name}-field`).hidden = !shown;
+  $(`#ev-more [data-field="${name}"]`).hidden = shown;
+  $("#ev-more").hidden = OPTIONAL_FIELDS.every((n) => !$(`#ev-${n}-field`).hidden);
+}
+
+$("#ev-more").addEventListener("click", (e) => {
+  const name = e.target.closest("button[data-field]")?.dataset.field;
+  if (!name) return;
+  showOptionalField(name, true);
+  fieldInput(name).focus();
+});
+
+// ---- 場所の候補（OpenStreetMap の検索） ----
+// 打った文字で候補を出し、選ぶと「施設名, 住所」を場所に入れる。候補を選ばずに打った文字のままでもよい
+
+let placeTimer = null;
+let placeRequest = 0;
+
+function hidePlaces() {
+  clearTimeout(placeTimer);
+  placeRequest++;
+  $("#ev-place-list").hidden = true;
+  $("#ev-place-list").replaceChildren();
+  $("#ev-location").setAttribute("aria-expanded", "false");
+}
+
+function showPlaces(items) {
+  const list = $("#ev-place-list");
+  list.replaceChildren(...items);
+  list.hidden = items.length === 0;
+  $("#ev-location").setAttribute("aria-expanded", String(items.length > 0));
+}
+
+function suggestPlaces() {
+  clearTimeout(placeTimer);
+  const q = $("#ev-location").value.trim();
+  if (q.length < 2 || isUrl(q) || q.length > 100) {
+    hidePlaces();
+    return;
+  }
+  placeTimer = setTimeout(async () => {
+    const request = ++placeRequest;
+    try {
+      const found = await api(`/places?${new URLSearchParams({ q })}`);
+      if (request !== placeRequest) return;
+      showPlaces(found.map((p) => {
+        const item = el("li", { role: "option", tabIndex: -1 },
+          el("span", { className: "place-name", textContent: p.name }),
+          p.detail ? el("span", { className: "place-detail", textContent: p.detail }) : "");
+        // 入力欄のフォーカスが外れる前に選べるよう pointerdown で受ける
+        item.addEventListener("pointerdown", (e) => {
+          e.preventDefault();
+          choosePlace(p);
+        });
+        item.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") choosePlace(p);
+        });
+        return item;
+      }));
+    } catch (e) {
+      if (request !== placeRequest || e instanceof AuthRequired) return;
+      showPlaces([el("li", { className: "place-error", textContent: e.message })]);
+    }
+  }, 350);
+}
+
+function choosePlace(p) {
+  hidePlaces();
+  $("#ev-location").value = p.detail ? `${p.name}, ${p.detail}` : p.name;
+  updateMapPreview(true);
+}
+
+$("#ev-location").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("#ev-place-list").hidden) {
+    e.preventDefault(); // ダイアログは閉じずに候補だけ閉じる
+    hidePlaces();
+  }
+});
+$("#ev-location").addEventListener("blur", () => setTimeout(hidePlaces, 150));
 
 // ---- 写真・動画（Google フォトに保存。以前の写真は Google ドライブ） ----
 
@@ -1753,7 +1849,7 @@ function renderEventPhotos() {
   for (const url of previewUrls) URL.revokeObjectURL(url);
   previewUrls = pendingFiles.map((f) => URL.createObjectURL(f));
   renderPhotoSection($("#ev-photos-section"), editingEvent ? photosForEvent(editingEvent.id) : [], {
-    title: editingEvent ? "写真・動画" : "写真・動画（予定の保存時にアップロード）",
+    title: "写真・動画",
     previews: previewUrls.map((url, i) => ({ url, video: pendingFiles[i].type.startsWith("video/") })),
     onFiles: (files) => {
       if (editingEvent) {

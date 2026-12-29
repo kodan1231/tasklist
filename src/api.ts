@@ -1,3 +1,4 @@
+import { searchPlaces } from "./places";
 import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from "./auth";
 import { ALL, type BirthdayInput, type EventInput, HttpError, type Photo, TAG_COLORS, type TaskPatch } from "./model";
 import { CHUNK_BYTES, MAX_LARGE_VIDEO_BYTES, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
@@ -338,6 +339,15 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       if (id === "disconnect" && method === "POST") {
         await store.google.disconnect();
         return noContent();
+      }
+      break;
+
+    case "places":
+      // 場所の候補: GET /api/places?q=
+      if (id === undefined && method === "GET") {
+        const q = (url.searchParams.get("q") ?? "").trim();
+        if (!q || q.length > 100) throw bad("検索する文字は 1〜100 文字にしてください");
+        return json(await searchPlaces(q));
       }
       break;
 
