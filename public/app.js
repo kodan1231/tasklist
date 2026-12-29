@@ -691,18 +691,10 @@ const YEARLY_FILTER = "only:yearly"; // 誕生日と毎年の予定（記念日�
 
 const NO_CATEGORY = "none"; // 分類の絞り込みの「予定」（分類なし）
 
-// 設定で「予定」という名前の分類を作っていると、分類なしの「予定」と並んで 2 つ出てしまう。
-// その分類は分類なしと同じ「予定」として 1 つにまとめて見せる
-const PLAIN_CATEGORY_NAME = "予定";
-const plainCategory = () => state.categories.find((c) => c.name === PLAIN_CATEGORY_NAME) ?? null;
-const otherCategories = () => state.categories.filter((c) => c.name !== PLAIN_CATEGORY_NAME);
-
 // 「誰」の絞り込みと「分類」の絞り込みの両方に合う予定だけ出す
 function eventVisible(ev) {
   if (calFilter === YEARLY_FILTER) return ev.yearly;
-  const categoryId = eventCategory(ev)?.id;
-  const filterKey = !categoryId || categoryId === plainCategory()?.id ? NO_CATEGORY : categoryId;
-  if (calCatFilter !== "all" && filterKey !== calCatFilter) return false;
+  if (calCatFilter !== "all" && (eventCategory(ev)?.id ?? NO_CATEGORY) !== calCatFilter) return false;
   if (calFilter === "all") return true;
   if (calFilter === SHARED_FILTER) return eventMembers(ev).length >= 2;
   const members = eventMembers(ev);
@@ -796,11 +788,11 @@ function renderCalendar() {
   const catFilter = $("#cal-cat-filter");
   calCatFilter = setOptions(catFilter, [
     ["all", "すべての分類"],
-    [NO_CATEGORY, PLAIN_CATEGORY_NAME],
-    ...otherCategories().map((c) => [c.id, c.name]),
+    [NO_CATEGORY, "予定"],
+    ...state.categories.map((c) => [c.id, c.name]),
   ], calCatFilter);
   // 分類がないとき・「誕生日・記念日」のときは分類の選択は使わない
-  catFilter.hidden = otherCategories().length === 0;
+  catFilter.hidden = state.categories.length === 0;
   catFilter.disabled = calFilter === YEARLY_FILTER;
 
   const banner = $("#google-banner");
@@ -1367,13 +1359,10 @@ const checkedMembers = () => [...document.querySelectorAll("#ev-members input:ch
 function renderCategoryField(value = $("#ev-category").value) {
   const members = checkedMembers();
   const single = members.length === 1;
-  $("#ev-category-field").hidden = otherCategories().length === 0 || !single;
-  // 「予定」は 1 つだけ出す。「予定」分類が付いた予定ならその分類のまま、そうでなければ分類なしのまま保存する
-  const plain = plainCategory();
-  const plainValue = plain && value === plain.id ? plain.id : "";
+  $("#ev-category-field").hidden = state.categories.length === 0 || !single;
   setOptions($("#ev-category"), [
-    [plainValue, PLAIN_CATEGORY_NAME],
-    ...otherCategories().map((c) => [c.id, c.name]),
+    ["", "予定"],
+    ...state.categories.map((c) => [c.id, c.name]),
   ], single ? value : "");
   const category = state.categories.find((c) => c.id === $("#ev-category").value);
   const color = single ? (category ? categoryColor(category, members[0]) : memberById(members[0])?.color) : state.sharedColor;

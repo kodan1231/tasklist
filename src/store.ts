@@ -20,7 +20,7 @@ type MemberRow = {
   locked_until: number;
 };
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 const MAX_PIN_FAILURES = 5;
 const SHARED_COLOR_KEY = "shared_color";
 const LOCK_MS = 15 * 60 * 1000;
@@ -193,6 +193,15 @@ export class TaskStore extends DurableObject<Env> {
     if (version < 12) {
       // v12: プッシュ通知の登録
       PushStore.migrate(this.sql);
+    }
+    if (version < 13) {
+      // v13: 「予定」という名前の分類は、分類のない「予定」と見分けがつかないので消す。
+      // その分類が付いた予定は分類なし（「予定」）として表示される
+      const plain = this.sql.exec<{ id: string }>("SELECT id FROM categories WHERE name = '予定'").toArray();
+      for (const { id } of plain) {
+        this.sql.exec("DELETE FROM category_colors WHERE category_id = ?", id);
+        this.sql.exec("DELETE FROM categories WHERE id = ?", id);
+      }
     }
     this.sql.exec(
       "INSERT OR REPLACE INTO meta (key, value) VALUES ('schema', ?)",
