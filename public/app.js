@@ -1268,14 +1268,6 @@ $("#cal-cat-filter").addEventListener("change", (e) => {
 });
 $("#add-event").addEventListener("click", () => openEventDialog(null, selectedDay));
 
-$("#day-task").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const title = $("#day-task-title").value.trim();
-  if (!title) return;
-  const ok = await mutate("/tasks", "POST", { title, due: selectedDay, assignee: state.me, tags: [] });
-  if (ok) $("#day-task-title").value = "";
-});
-
 // ---- 予定の追加・編集 ----
 
 let editingEvent = null;
