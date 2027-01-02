@@ -97,20 +97,10 @@ button:disabled { cursor: default; opacity: 0.4; }
 
 /* ---- タスク追加 ---- */
 
-#new-task {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-#new-task .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#new-task #new-task-tags { flex: 1; }
-#new-task button[type="submit"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 600;
-}
+#new-task input, #new-task select { color: var(--text); }
+#new-task-error:empty { display: none; }
+/* 最後のタスクの × が右下の「＋」に隠れないようにする */
+#tasks-view { padding-bottom: 72px; }
 
 /* ---- 絞り込み ---- */
 

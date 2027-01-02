@@ -19,7 +19,6 @@ if (requestedView) history.replaceState(null, "", "/");
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
 let tagFilter = "all"; // "all" | "none" | タグ ID
-let newTaskTags = [];
 
 function eventFromUrl(params) {
   const day = params.get("day") ?? "";
@@ -85,6 +84,7 @@ function showAuth(mode) {
   $("#settings").close();
   $("#event-dialog").close();
   $("#event-view").close();
+  $("#task-dialog").close();
   $("#app").hidden = true;
   $("#tabs").hidden = true;
   $("#auth").hidden = false;
@@ -262,7 +262,6 @@ function render() {
   const album = $("#open-album");
   album.hidden = !state.google.albumUrl;
   album.href = state.google.albumUrl ?? "#";
-  renderNewTaskForm();
   renderFilters();
   renderTasks();
   renderCalendar();
@@ -428,16 +427,23 @@ function renderHistory() {
   $("#history-more").hidden = !historyMore;
 }
 
-function renderNewTaskForm() {
-  setOptions($("#assignee"), assigneeOptions(), $("#assignee").value || state.me);
-  newTaskTags = newTaskTags.filter(tagById);
-  $("#new-task-tags").replaceChildren(
-    tagPicker(newTaskTags, (ids) => {
-      newTaskTags = ids;
-      renderNewTaskForm();
-    }),
-  );
+// 「タスクを追加」の画面を開く
+function openTaskDialog() {
+  $("#title").value = "";
+  $("#due").value = "";
+  setOptions($("#assignee"), assigneeOptions(), state.me);
+  $("#new-task-tags-field").hidden = state.tags.length === 0;
+  $("#new-task-tags").replaceChildren(...state.tags.map((t) =>
+    el("label", { className: `member-check c-${t.color}` },
+      el("input", { type: "checkbox", value: t.id }),
+      el("span", { textContent: t.name }))));
+  $("#new-task-error").textContent = "";
+  $("#task-dialog").showModal();
+  $("#title").focus();
 }
+
+$("#task-fab").addEventListener("click", openTaskDialog);
+$("#empty-add").addEventListener("click", openTaskDialog);
 
 function renderFilters() {
   assigneeFilter = setOptions($("#assignee-filter"), [
@@ -500,6 +506,7 @@ function renderTasks() {
     list.append(li);
   }
   $("#empty").hidden = visible.length > 0;
+  $("#empty-text").textContent = state.tasks.length ? "この条件のタスクはありません" : "タスクはまだありません";
 }
 
 function startEdit(span, task) {
@@ -2676,29 +2683,46 @@ $("#new-task").addEventListener("submit", async (e) => {
   e.preventDefault();
   const title = $("#title").value.trim();
   if (!title) return;
-  const ok = await mutate("/tasks", "POST", {
-    title,
-    due: $("#due").value || null,
-    assignee: $("#assignee").value,
-    tags: newTaskTags,
-  });
-  if (ok) {
-    $("#title").value = "";
-    $("#due").value = "";
-    newTaskTags = [];
-    renderNewTaskForm();
+  const button = e.target.querySelector("button[type=submit]");
+  button.disabled = true; // 二重に追加しない
+  try {
+    const created = await api("/tasks", {
+      method: "POST",
+      body: JSON.stringify({
+        title,
+        due: $("#due").value || null,
+        assignee: $("#assignee").value,
+        tags: [...document.querySelectorAll("#new-task-tags input:checked")].map((box) => box.value),
+      }),
+    });
+    $("#task-dialog").close();
+    // 絞り込みのせいで追加したタスクが見えないときは、絞り込みを外す
+    if (!isVisible(created)) {
+      assigneeFilter = "all";
+      tagFilter = "all";
+      setStatusFilter("active");
+    }
+    await loadState();
+  } catch (err) {
+    $("#new-task-error").textContent = err.message;
+  } finally {
+    button.disabled = false;
   }
 });
 
 $("#status-filter").addEventListener("click", (e) => {
   const btn = e.target.closest("button[data-filter]");
   if (!btn) return;
-  statusFilter = btn.dataset.filter;
-  for (const b of document.querySelectorAll("#status-filter button")) {
-    b.classList.toggle("selected", b === btn);
-  }
+  setStatusFilter(btn.dataset.filter);
   renderTasks();
 });
+
+function setStatusFilter(value) {
+  statusFilter = value;
+  for (const b of document.querySelectorAll("#status-filter button")) {
+    b.classList.toggle("selected", b.dataset.filter === value);
+  }
+}
 
 $("#assignee-filter").addEventListener("change", (e) => {
   assigneeFilter = e.target.value;

@@ -136,16 +136,6 @@
     </section>
 
     <section id="tasks-view" hidden>
-    <form id="new-task">
-      <input id="title" type="text" placeholder="新しいタスク" maxlength="500" required autocomplete="off">
-      <div class="row">
-        <select id="assignee" aria-label="担当者"></select>
-        <span id="new-task-tags"></span>
-        <input id="due" type="date" aria-label="期限">
-        <button type="submit">追加</button>
-      </div>
-    </form>
-
     <div id="filters">
       <nav id="status-filter">
         <button data-filter="active" class="selected">未完了</button>
@@ -159,7 +149,13 @@
     </div>
 
     <ul id="tasks"></ul>
-    <p id="empty" hidden>タスクはありません</p>
+    <div id="empty" hidden>
+      <p id="empty-text"></p>
+      <button id="empty-add" type="button" class="primary">＋ タスクを追加</button>
+    </div>
+      <button id="task-fab" type="button" class="fab" aria-label="タスクを追加" title="タスクを追加">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
     </section>
   </main>
 
@@ -279,6 +275,30 @@
         <a id="ev-open" target="_blank" rel="noopener">Google で開く</a>
         <button type="submit" class="primary">保存</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="task-dialog">
+    <form method="dialog" class="dialog-head">
+      <h2>タスクを追加</h2>
+      <button aria-label="閉じる">×</button>
+    </form>
+    <form id="new-task" class="event-form">
+      <label>やること
+        <input id="title" type="text" placeholder="例: 牛乳を買う" maxlength="500" required autocomplete="off">
+      </label>
+      <label>担当
+        <select id="assignee"></select>
+      </label>
+      <label>期限（決まっていなければ空のまま）
+        <input id="due" type="date">
+      </label>
+      <fieldset id="new-task-tags-field" class="member-field">
+        <legend>タグ（複数選べます）</legend>
+        <div id="new-task-tags" class="member-checks reminder-checks"></div>
+      </fieldset>
+      <p id="new-task-error" class="error" role="alert"></p>
+      <div class="event-actions"><button type="submit" class="primary">追加</button></div>
     </form>
   </dialog>
 
