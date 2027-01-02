@@ -7,6 +7,7 @@ import { GoogleCalendar } from "./google";
 import { HistoryStore } from "./history";
 import { PhotoStore } from "./photos";
 import { PushStore } from "./push";
+import { ReminderScheduler } from "./reminders";
 import { ALL, type Category, HttpError, MEMBER_COLORS, type Member, type Tag, type Task, type TaskInput, type TaskPatch } from "./model";
 
 type MemberCols = { username: string; name: string; color: string };
@@ -33,6 +34,7 @@ export class TaskStore extends DurableObject<Env> {
   readonly birthdays: BirthdayStore;
   readonly history: HistoryStore;
   readonly push: PushStore;
+  readonly reminders: ReminderScheduler;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -43,6 +45,12 @@ export class TaskStore extends DurableObject<Env> {
     this.birthdays = new BirthdayStore(this.sql);
     this.history = new HistoryStore(this.sql);
     this.push = new PushStore(this.sql);
+    this.reminders = new ReminderScheduler(ctx.storage, this.google, this.push, () => this.members());
+  }
+
+  // 予定の前のお知らせを送る時刻に起こされる
+  async alarm() {
+    await this.reminders.run();
   }
 
   async fetch(req: Request): Promise<Response> {

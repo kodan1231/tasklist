@@ -62,7 +62,7 @@ function shortDate(date: string) {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEKDAYS[d.getUTCDay()]})`;
 }
 
-function when(s: EventSnapshot) {
+export function when(s: Pick<EventSnapshot, "allDay" | "start" | "end">) {
   if (s.allDay) return s.end && s.end !== s.start ? `${shortDate(s.start)}〜${shortDate(s.end)}` : shortDate(s.start);
   const sameDay = s.start.slice(0, 10) === s.end.slice(0, 10);
   return `${shortDate(s.start)} ${s.start.slice(11, 16)}〜${sameDay ? "" : `${shortDate(s.end)} `}${s.end.slice(11, 16)}`;

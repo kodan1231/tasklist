@@ -3,6 +3,7 @@ import { SESSION_COOKIE, clearSessionCookie, readCookie, sessionCookie } from ".
 import { ALL, type BirthdayInput, type EventInput, HttpError, type Photo, TAG_COLORS, type TaskPatch } from "./model";
 import { CHUNK_BYTES, MAX_LARGE_VIDEO_BYTES, MAX_PHOTO_BYTES, MAX_VIDEO_BYTES, MEDIA_TYPES, VIDEO_TYPES } from "./photos";
 import { describe, type HistoryEntry } from "./history";
+import { REMINDER_CODES } from "./reminders";
 import type { TaskStore } from "./store";
 
 const json = (data: unknown, status = 200, setCookie?: string) =>
@@ -84,7 +85,15 @@ function parseEvent(b: Record<string, unknown>, me: string): EventInput {
     members: b.members === undefined ? [me] : parseMembers(b.members),
     category: parseOptionalText(b.category, "分類", 100),
     recurrence: parseRecurrence(b.recurrence),
+    reminders: parseReminders(b.reminders, allDay),
   };
+}
+
+// 予定の前のお知らせ。終日の予定には「何分前」を付けられないので外す
+function parseReminders(v: unknown, allDay: boolean): string[] | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!Array.isArray(v) || !v.every((s) => REMINDER_CODES.includes(s))) throw bad("お知らせの指定が正しくありません");
+  return REMINDER_CODES.filter((c) => v.includes(c) && !(allDay && /^\d+$/.test(c)));
 }
 
 // 繰り返しの指定（iCalendar の RRULE / EXDATE / RDATE の行）
@@ -203,6 +212,7 @@ async function googleCallback(url: URL, store: TaskStore, me: string): Promise<R
       url.searchParams.get("state") ?? "",
       me,
     );
+    await store.reminders.changed(url.origin);
     return back({ google: "connected" });
   } catch (e) {
     if (e instanceof HttpError) return back({ google_error: e.message });
@@ -334,7 +344,9 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       if (id === "calendar" && method === "POST") {
         const b = await readBody(req);
         if (typeof b.id !== "string" || !b.id) throw bad("カレンダーを指定してください");
-        return json(await store.google.selectCalendar(b.id));
+        const status = await store.google.selectCalendar(b.id);
+        await store.reminders.changed(url.origin);
+        return json(status);
       }
       if (id === "disconnect" && method === "POST") {
         await store.google.disconnect();
@@ -371,6 +383,7 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
       if (id === undefined && method === "POST") {
         const input = parseEvent(await readBody(req), me.username);
         const created = await store.google.createEvent(input, memberColor(store, input));
+        await store.reminders.changed(url.origin);
         await notify(store, store.history.record(me.username, "create", created.id, null, created), url.origin);
         return json(created, 201);
       }
@@ -378,6 +391,7 @@ export async function handleApi(req: Request, store: TaskStore): Promise<Respons
         const input = parseEvent(await readBody(req), me.username);
         const before = await store.google.getEvent(id).catch(() => null);
         const updated = await store.google.updateEvent(id, input, memberColor(store, input));
+        await store.reminders.changed(url.origin);
         await notify(store, store.history.record(me.username, "update", id, before, updated), url.origin);
         return json(updated);
       }

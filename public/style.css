@@ -513,8 +513,7 @@ body:has(#tabs:not([hidden])) main { padding-bottom: calc(var(--nav-h) + 16px); 
 .history-list .h-changes .old { color: var(--muted); text-decoration: line-through; }
 #history-more { display: block; margin: 12px auto; }
 .cal-head button { padding: 4px 10px; white-space: nowrap; }
-.cal-filters { margin-left: auto; display: flex; gap: 4px; min-width: 0; }
-.cal-head select { padding: 4px 8px; font-size: 0.85rem; }
+.cal-head button.icon-button { padding: 0; }
 
 /* 予定の分類の設定：分類名の下に、メンバーごとの色 */
 .settings-list li.category-item { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -891,11 +890,138 @@ dialog.photo-viewer { width: min(960px, calc(100vw - 16px)); padding: 0 12px 12p
   .cal-week-items { --lane: 14px; top: 19px; row-gap: 1px; }
   .cal-item { margin: 0 1px; font-size: 0.62rem; padding: 0 1px; letter-spacing: -0.02em; border-radius: 2px; }
   .cal-more { font-size: 0.6rem; padding: 0 2px; }
-  .cal-head { gap: 4px; }
-  #cal-title { min-width: 0; padding: 4px 6px; font-size: 1rem; }
+  .cal-head { gap: 2px; }
+  .cal-head > button { padding: 4px 8px; }
+  #cal-title { min-width: 0; margin: 0; padding: 4px; font-size: 1rem; }
+  .cal-tools .icon-button { width: 35px; }
   .search-list .when { min-width: 8em; }
-  /* 絞り込みの選択は 2 つあるので、狭い画面では下の行に並べる */
-  .cal-head { flex-wrap: wrap; }
-  .cal-filters { flex-basis: 100%; }
-  .cal-filters select { flex: 1; min-width: 0; }
+}
+/* 特に狭い画面では、見出しのボタンを詰めて 1 行に収める */
+@media (max-width: 360px) {
+  .cal-head { gap: 0; }
+  .cal-head > button { padding: 4px 6px; font-size: 0.85rem; }
+  #cal-title { padding: 4px 2px; font-size: 0.9rem; }
+  .cal-tools .icon-button { width: 30px; }
+}
+
+/* ---- 絞り込み ---- */
+
+.filter-wrap { position: relative; display: inline-flex; }
+/* 絞り込み中はボタンに色と印を付ける */
+#open-filter { position: relative; }
+#open-filter.active { color: var(--accent); }
+#open-filter.active svg { fill: currentColor; }
+.filter-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  right: -38px;
+  width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.2);
+}
+.filter-panel label { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: var(--muted); }
+.filter-panel select { color: var(--text); }
+.cal-head .filter-panel button { padding: 8px 10px; }
+
+/* ---- 右下の「＋」 ---- */
+
+.fab {
+  position: fixed;
+  z-index: 25;
+  right: max(16px, calc(50vw - 324px), env(safe-area-inset-right));
+  bottom: calc(var(--nav-h) + 16px);
+  width: 54px;
+  height: 54px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.35);
+}
+.fab svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; }
+/* 日のパネルには「＋ 予定」があるので、重ならないよう隠す */
+body.sheet-open .fab { display: none; }
+
+/* ---- これからの予定の一覧 ---- */
+
+.agenda-title { display: none; margin: 0; padding: 4px; font-size: 1.1rem; }
+.list-mode .agenda-title { display: block; }
+.list-mode #cal-prev, .list-mode #cal-next, .list-mode #cal-today, .list-mode .month-picker-wrap { display: none; }
+.agenda { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: 80px; }
+.agenda-list { list-style: none; margin: 0; padding: 0; }
+.agenda-month { padding: 18px 4px 2px; font-size: 1.05rem; font-weight: 700; }
+.agenda-day {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  padding: 10px 4px 5px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--muted);
+  background: var(--bg);
+}
+.agenda-day strong { color: var(--accent); }
+.agenda-day.wd-6 { color: var(--c-blue); }
+.agenda-day.wd-0, .agenda-day.holiday { color: var(--c-red); }
+.agenda-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+  padding: 11px 12px 11px 8px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.agenda-item.static { cursor: default; }
+.agenda-item .bar { flex: none; align-self: stretch; width: 4px; min-height: 20px; border-radius: 2px; background: var(--c); }
+.agenda-item .time { flex: none; width: 6.4em; font-size: 0.8rem; color: var(--muted); }
+.agenda-item .title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
+.agenda-item.done .title { text-decoration: line-through; color: var(--muted); }
+.agenda-item .toggle { flex: none; width: 18px; height: 18px; margin: 0; }
+#agenda-more { display: block; margin: 12px auto; }
+
+/* ---- 予定を見る画面 ---- */
+
+#event-view .dialog-head { z-index: 1; }
+.dialog-head .view-edit { padding: 6px 16px; font-size: 0.95rem; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); }
+.view-title { margin: 6px 0 14px; padding-left: 12px; border-left: 5px solid var(--c); font-size: 1.4rem; line-height: 1.35; overflow-wrap: anywhere; }
+.view-row { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.view-icon { flex: none; width: 1.5em; text-align: center; }
+.view-value { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.view-value .owners { justify-content: flex-start; }
+.view-value .chip { font-size: 0.9rem; padding: 2px 12px; }
+.view-value a { color: var(--c-blue); }
+.view-time { font-size: 1.25rem; font-weight: 700; }
+.view-note { white-space: pre-wrap; }
+#event-view .photo-section { padding-top: 12px; border-top: 1px solid var(--border); }
+#view-map { margin-bottom: 12px; }
+.reminder-checks { flex-wrap: wrap; }
+
+/* ---- スマホの画面の端（ノッチ・ホームバー）を避ける ---- */
+
+main { padding-top: calc(16px + env(safe-area-inset-top)); }
+@media (max-width: 480px) { main { padding-top: calc(8px + env(safe-area-inset-top)); } }
+@supports (padding: max(0px)) {
+  main { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  @media (max-width: 480px) {
+    main { padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); }
+  }
+}
+dialog { max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+
+/* iPhone は 16px より小さい入力欄をタップすると画面を拡大するので、タッチの端末では 16px にする */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]), select, textarea { font-size: 16px !important; }
 }

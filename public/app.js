@@ -13,11 +13,18 @@ const VIEWS = ["calendar", "history", "tasks"];
 // 通知から開いたとき（/?view=history）はそのタブを開く
 const requestedView = new URLSearchParams(location.search).get("view");
 let view = [requestedView, localStorage.getItem("view")].find((v) => VIEWS.includes(v)) ?? "calendar";
+// お知らせの通知から開いたとき（/?view=calendar&day=…&event=…）は、その予定を開く
+let requestedEvent = eventFromUrl(new URLSearchParams(location.search));
 if (requestedView) history.replaceState(null, "", "/");
 let statusFilter = "active";
 let assigneeFilter = "all"; // "all" | ALL | ユーザー名
 let tagFilter = "all"; // "all" | "none" | タグ ID
 let newTaskTags = [];
+
+function eventFromUrl(params) {
+  const day = params.get("day") ?? "";
+  return params.get("event") && /^\d{4}-\d{2}-\d{2}$/.test(day) ? { id: params.get("event"), day } : null;
+}
 
 class AuthRequired extends Error {}
 
@@ -77,6 +84,7 @@ function showAuth(mode) {
   state.me = null;
   $("#settings").close();
   $("#event-dialog").close();
+  $("#event-view").close();
   $("#app").hidden = true;
   $("#tabs").hidden = true;
   $("#auth").hidden = false;
@@ -91,6 +99,11 @@ async function enterApp() {
   $("#app").hidden = false;
   $("#tabs").hidden = false;
   await load();
+  if (requestedEvent) {
+    const target = requestedEvent;
+    requestedEvent = null;
+    await openLinkedEvent(target);
+  }
 }
 
 async function submitAuth(path, body, form) {
@@ -601,17 +614,19 @@ async function loadEvents() {
   const request = ++eventsRequest;
   if (!state.google.connected) {
     events = [];
+    agendaEvents = [];
     photos = [];
     renderCalendar();
     return;
   }
   const { start, end } = gridRange();
   $("#cal-loading").hidden = false;
+  if (calMode === "list") loadAgenda();
   try {
     const list = await api(`/events?from=${start}&to=${end}`);
     if (request !== eventsRequest) return;
     events = list;
-    await loadPhotos(request);
+    await loadPhotos();
   } catch (e) {
     showError(e);
     // 接続が切れていたら、設定の表示を新しくする
@@ -621,6 +636,7 @@ async function loadEvents() {
       $("#cal-loading").hidden = true;
       renderCalendar();
       if ($("#event-dialog").open) renderEventPhotos();
+      refreshEventView();
     }
   }
 }
@@ -795,8 +811,10 @@ function renderCalendar() {
     ...state.categories.map((c) => [c.id, c.name]),
   ], calCatFilter);
   // 分類がないとき・「誕生日・記念日」のときは分類の選択は使わない
-  catFilter.hidden = state.categories.length === 0;
+  $("#cal-cat-field").hidden = state.categories.length === 0;
   catFilter.disabled = calFilter === YEARLY_FILTER;
+  renderFilterButton();
+  renderCalMode();
 
   const banner = $("#google-banner");
   banner.hidden = state.google.connected;
@@ -850,6 +868,7 @@ function renderCalendar() {
     grid.append(week);
   }
   renderDayPanel(byDay.get(selectedDay));
+  if (calMode === "list") renderAgenda();
 }
 
 // マスの高さに入る段の数（最後の段は「+N」に使うことがある）
@@ -961,6 +980,8 @@ function renderWeekItems(days, MAX_LANES) {
 
 // 日を選ぶ。open なら下からその日のパネルを出す
 function selectDay(day, open = true) {
+  // 日のパネルは月の表示に出すので、一覧のときは月の表示に戻す
+  calMode = "month";
   selectedDay = day;
   if (open) setSheet(true, false);
   if (day.slice(0, 7) !== month) showMonth(day.slice(0, 7), day);
@@ -1036,8 +1057,8 @@ function renderDayPanel(items = { events: [], tasks: [], birthdays: [] }) {
         count ? el("span", { className: "photo-count", textContent: `📷${count}` }) : "",
         eventOwners(ev),
       );
-      li.addEventListener("click", () => openEventDialog(ev));
-      li.addEventListener("keydown", (e) => e.key === "Enter" && openEventDialog(ev));
+      li.addEventListener("click", () => openEventView(ev));
+      li.addEventListener("keydown", (e) => e.key === "Enter" && openEventView(ev));
       return li;
     }),
     ...items.tasks.map((task) =>
@@ -1072,6 +1093,180 @@ $("#cal-grid").addEventListener("touchend", (e) => {
     showMonth(shiftMonth(month, dx < 0 ? 1 : -1));
   }
 });
+
+// ---- これからの予定の一覧 ----
+
+const AGENDA_DAYS = 90; // 1 回に読む日数（サーバーの上限は 100 日）
+let calMode = localStorage.getItem("calMode") === "list" ? "list" : "month";
+let agendaEvents = [];
+let agendaChunks = 1; // 何回分先まで見ているか
+let agendaRequest = 0;
+
+const AGENDA_ICONS = {
+  // 月の表示のときは一覧のアイコン、一覧のときはカレンダーのアイコンを出す
+  month: ["これからの予定を一覧で見る", '<path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/>'],
+  list: ["月のカレンダーに戻る", '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'],
+};
+
+function renderCalMode() {
+  const list = calMode === "list";
+  $("#calendar-main").classList.toggle("list-mode", list);
+  $("#agenda").hidden = !list;
+  $(".cal-grid-wrap").hidden = list;
+  const [label, icon] = AGENDA_ICONS[calMode];
+  const btn = $("#toggle-agenda");
+  if (btn.title === label) return;
+  btn.title = label;
+  btn.setAttribute("aria-label", label);
+  btn.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${icon}</svg>`;
+}
+
+$("#toggle-agenda").addEventListener("click", () => {
+  calMode = calMode === "list" ? "month" : "list";
+  localStorage.setItem("calMode", calMode);
+  closeMonthPicker();
+  if (calMode === "list") {
+    setSheet(false, false);
+    agendaChunks = 1;
+    $("#agenda").scrollTop = 0;
+    loadAgenda();
+  }
+  renderCalendar();
+});
+
+$("#agenda-more").addEventListener("click", () => {
+  agendaChunks++;
+  loadAgenda();
+});
+
+const agendaEnd = () => addDays(today(), agendaChunks * AGENDA_DAYS - 1);
+
+async function loadAgenda() {
+  if (!state.google.connected) return;
+  const request = ++agendaRequest;
+  $("#agenda-status").textContent = "読み込み中…";
+  $("#agenda-more").disabled = true;
+  try {
+    const start = today();
+    const lists = await Promise.all(Array.from({ length: agendaChunks }, (_, i) =>
+      api(`/events?from=${addDays(start, i * AGENDA_DAYS)}&to=${addDays(start, (i + 1) * AGENDA_DAYS - 1)}`)));
+    if (request !== agendaRequest) return;
+    // 区切りをまたぐ予定は両方に入っているので、1 つにする
+    agendaEvents = [...new Map(lists.flat().map((ev) => [ev.id, ev])).values()];
+    await loadPhotos();
+  } catch (e) {
+    showError(e);
+  }
+  if (request !== agendaRequest) return;
+  $("#agenda-more").disabled = false;
+  $("#agenda-status").textContent = "";
+  renderAgenda();
+  refreshEventView();
+}
+
+function agendaTime(ev, day) {
+  const [s, e] = eventSpan(ev);
+  if (s === e) return ev.allDay ? "終日" : `${ev.start.slice(11, 16)}–${ev.end.slice(11, 16)}`;
+  // 何日も続く予定は、最初の日（始まっていれば今日）に 1 回だけ出す
+  return `${ev.allDay || day !== s ? "" : ev.start.slice(11, 16)}〜${shortDate(e)}`;
+}
+
+function renderAgenda() {
+  const start = today();
+  const end = agendaEnd();
+  const days = new Map();
+  const push = (day, order, node) => {
+    if (!days.has(day)) days.set(day, []);
+    days.get(day).push({ order, node });
+  };
+  const row = (onOpen, ...children) => {
+    const li = el("li", { className: "agenda-item", tabIndex: 0 }, ...children);
+    li.addEventListener("click", onOpen);
+    li.addEventListener("keydown", (e) => e.key === "Enter" && e.target === li && onOpen());
+    return li;
+  };
+  for (const { birthday, date } of birthdaysBetween(start, end)) {
+    push(date, "0", el("li", { className: "agenda-item static" },
+      el("span", { className: "bar c-pink" }),
+      el("span", { className: "time", textContent: "🎂" }),
+      el("span", { className: "title", textContent: birthdayLabel(birthday, date) })));
+  }
+  for (const ev of agendaEvents.filter(eventVisible)) {
+    const [s, e] = eventSpan(ev);
+    if (e < start || s > end) continue;
+    const day = s < start ? start : s;
+    const count = photosForEvent(ev.id).length;
+    push(day, ev.allDay || s < day ? "1" : `2${ev.start}`, row(() => openEventView(ev),
+      el("span", { className: `bar c-${eventColor(ev)}` }),
+      el("span", { className: "time", textContent: agendaTime(ev, day) }),
+      el("span", { className: "title" }, el("span", { textContent: ev.title }), eventExtras(ev)),
+      count ? el("span", { className: "photo-count", textContent: `📷${count}` }) : "",
+      eventOwners(ev)));
+  }
+  for (const task of state.tasks.filter(taskVisibleOnCalendar)) {
+    if (task.due < start || task.due > end) continue;
+    push(task.due, "3", el("li", { className: `agenda-item static${isDoneFor(task, state.me) ? " done" : ""}` },
+      taskToggle(task),
+      el("span", { className: "time", textContent: "タスク" }),
+      el("span", { className: "title", textContent: task.title }),
+      el("span", { className: "chip", textContent: nameOf(task.assignee) })));
+  }
+
+  const nodes = [];
+  let lastMonth = today().slice(0, 7);
+  for (const day of [...days.keys()].sort()) {
+    if (day.slice(0, 7) !== lastMonth) {
+      lastMonth = day.slice(0, 7);
+      nodes.push(el("li", { className: "agenda-month", textContent: `${Number(day.slice(0, 4))}年${Number(day.slice(5, 7))}月` }));
+    }
+    const holiday = holidayName(day);
+    const near = day === start ? "今日 " : day === addDays(start, 1) ? "明日 " : "";
+    nodes.push(el("li", { className: `agenda-day wd-${weekday(day)}${holiday ? " holiday" : ""}` },
+      near ? el("strong", { textContent: near }) : "",
+      `${formatDay(day)}${holiday ? ` ${holiday}` : ""}`));
+    nodes.push(...days.get(day).sort((a, b) => a.order.localeCompare(b.order)).map((x) => x.node));
+  }
+  const loading = $("#agenda-more").disabled;
+  if (!nodes.length && !loading) nodes.push(el("li", { className: "note", textContent: "予定・タスクはありません" }));
+  $("#agenda-list").replaceChildren(...nodes);
+  $("#agenda-more").hidden = !state.google.connected;
+}
+
+// ---- 絞り込みのボタン ----
+
+function renderFilterButton() {
+  const active = [
+    calFilter !== "all" && $("#cal-filter").selectedOptions[0]?.textContent,
+    calCatFilter !== "all" && calFilter !== YEARLY_FILTER && `分類: ${$("#cal-cat-filter").selectedOptions[0]?.textContent}`,
+  ].filter(Boolean);
+  const btn = $("#open-filter");
+  btn.classList.toggle("active", active.length > 0);
+  btn.title = active.length ? `絞り込み中（${active.join("・")}）` : "絞り込み";
+  btn.setAttribute("aria-label", btn.title);
+  $("#filter-clear").disabled = active.length === 0;
+}
+
+function setFilterPanel(open) {
+  $("#filter-panel").hidden = !open;
+  $("#open-filter").setAttribute("aria-expanded", String(open));
+}
+
+$("#open-filter").addEventListener("click", () => setFilterPanel($("#filter-panel").hidden));
+$("#filter-clear").addEventListener("click", () => {
+  calFilter = "all";
+  calCatFilter = "all";
+  setFilterPanel(false);
+  renderCalendar();
+});
+document.addEventListener("click", (e) => {
+  if (!$("#filter-panel").hidden && !e.target.closest(".filter-wrap")) setFilterPanel(false);
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") setFilterPanel(false);
+});
+
+// 右下の「＋」。一覧のときは今日、月の表示のときは選んでいる日に追加する
+$("#fab").addEventListener("click", () => openEventDialog(null, calMode === "list" ? today() : selectedDay));
 
 // ---- 年月を選ぶ ----
 
@@ -1133,6 +1328,7 @@ function hideSearchResults() {
   searchRequest++;
   $("#search-results").hidden = true;
   $("#calendar-main").hidden = false;
+  $("#fab").hidden = false;
 }
 
 // 検索欄ごと閉じる
@@ -1158,6 +1354,7 @@ function openSearch() {
 async function runSearch(query) {
   const request = ++searchRequest;
   $("#calendar-main").hidden = true;
+  $("#fab").hidden = true;
   closeMonthPicker();
   $("#search-results").hidden = false;
   $("#search-status").textContent = "検索中…";
@@ -1216,8 +1413,9 @@ async function runSearch(query) {
     const open = () => {
       closeSearch();
       if (item.kind === "event") {
-        selectDay(item.date);
-        openEventDialog(item.ev);
+        if (calMode === "list") renderCalendar();
+        else selectDay(item.date);
+        openEventView(item.ev);
       } else if (item.task.due) {
         selectDay(item.task.due);
       } else {
@@ -1268,6 +1466,117 @@ $("#cal-cat-filter").addEventListener("change", (e) => {
 });
 $("#add-event").addEventListener("click", () => openEventDialog(null, selectedDay));
 
+// ---- 予定を見る ----
+
+let viewingEvent = null;
+
+const REMINDERS = [
+  ["10", "10分前"], ["30", "30分前"], ["60", "1時間前"], ["120", "2時間前"],
+  ["morning", "当日の朝8時"], ["eve", "前日の夜8時"],
+];
+
+// 見る画面の日時。時刻は大きく読めるよう、日付と分けて出す
+function viewWhen(ev) {
+  const year = (date) => (date.slice(0, 4) === today().slice(0, 4) ? "" : `${date.slice(0, 4)}年`);
+  const day = (date) => `${year(date)}${formatDay(date)}`;
+  const from = ev.start.slice(0, 10);
+  const to = ev.end.slice(0, 10);
+  const time = (s) => (ev.allDay ? "" : s.slice(11, 16));
+  if (from === to) {
+    return [
+      el("div", { textContent: day(from) }),
+      el("div", { className: "view-time", textContent: ev.allDay ? "終日" : `${time(ev.start)} 〜 ${time(ev.end)}` }),
+    ];
+  }
+  return [
+    el("div", { textContent: `${day(from)} ${time(ev.start)} 〜` }),
+    el("div", { textContent: `${day(to)} ${time(ev.end)}${ev.allDay ? "（終日）" : ""}` }),
+  ];
+}
+
+// メモの中の URL はタップで開けるようにする
+function linkify(text) {
+  return text.split(/(https?:\/\/[^\s<>"'）」]+)/).map((part, i) =>
+    i % 2 ? el("a", { href: part, target: "_blank", rel: "noopener", textContent: part }) : part);
+}
+
+function renderEventView() {
+  const ev = viewingEvent;
+  const row = (icon, label, ...children) => {
+    const mark = el("span", { className: "view-icon", textContent: icon, title: label });
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", label);
+    return el("div", { className: "view-row" }, mark, el("div", { className: "view-value" }, ...children));
+  };
+  const place = ev.location.trim();
+  const reminders = REMINDERS.filter(([code]) => ev.reminders?.includes(code)).map(([, label]) => label);
+  $("#view-body").replaceChildren(...[
+    el("h2", { className: `view-title c-${eventColor(ev)}`, textContent: ev.title }),
+    row("🕒", "日時", ...viewWhen(ev)),
+    row("👤", "誰の予定", eventOwners(ev)),
+    (ev.recurring || ev.yearly) && row("🔁", "繰り返し", ev.yearly ? "毎年の予定" : "繰り返し予定"),
+    reminders.length > 0 && row("🔔", "お知らせ", reminders.join("・")),
+    place && row("📍", "場所", el("a", { href: mapsUrl(place), target: "_blank", rel: "noopener", textContent: place })),
+    ev.link && row("🔗", "URL", el("a", { href: ev.link, target: "_blank", rel: "noopener", textContent: ev.link })),
+    ev.note.trim() && row("📝", "メモ", el("div", { className: "view-note" }, ...linkify(ev.note.trim()))),
+  ].filter(Boolean));
+
+  const frame = $("#view-map-frame");
+  const map = place && !isUrl(place) ? mapsEmbedUrl(place) : "";
+  $("#view-map").hidden = !map;
+  if (!map) frame.removeAttribute("src");
+  else if (frame.getAttribute("src") !== map) frame.src = map;
+
+  renderPhotoSection($("#view-photos"), photosForEvent(ev.id), {
+    title: "写真・動画",
+    onFiles: (files) => uploadPhotos(files, { eventId: ev.id, day: ev.start.slice(0, 10), title: ev.title }, $("#view-photos")),
+  });
+}
+
+function openEventView(ev) {
+  viewingEvent = ev;
+  $("#view-photos .photo-status")?.remove(); // 前に開いた予定のアップロード結果を持ち越さない
+  renderEventView();
+  $("#event-view").showModal();
+  $("#event-view").scrollTop = 0;
+  // 検索で見つけた予定など、写真をまだ読んでいないもの
+  if (state.google.photos && ![...events, ...agendaEvents].some((e) => e.id === ev.id)) refreshPhotos();
+}
+
+// 読み直した予定の内容を、開いている画面にも反映する
+function refreshEventView() {
+  if (!$("#event-view").open) return;
+  viewingEvent = [...events, ...agendaEvents].find((e) => e.id === viewingEvent.id) ?? viewingEvent;
+  renderEventView();
+}
+
+// 通知から開いた予定（消えていれば、その日を開くだけ）
+async function openLinkedEvent({ id, day }) {
+  selectDay(day);
+  let ev = events.find((e) => e.id === id);
+  if (!ev && state.google.connected) {
+    try {
+      ev = (await api(`/events?from=${day}&to=${day}`)).find((e) => e.id === id);
+    } catch (e) {
+      showError(e);
+    }
+  }
+  if (ev && !document.querySelector("dialog[open]")) openEventView(ev);
+}
+
+$("#view-edit").addEventListener("click", () => {
+  const ev = viewingEvent;
+  $("#event-view").close();
+  openEventDialog(ev);
+});
+$("#event-view").addEventListener("close", () => $("#view-map-frame").removeAttribute("src"));
+$("#event-view").addEventListener("click", (e) => {
+  // 外側（背景）をタップしたら閉じる
+  if (e.target !== e.currentTarget) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) e.currentTarget.close();
+});
+
 // ---- 予定の追加・編集 ----
 
 let editingEvent = null;
@@ -1294,6 +1603,33 @@ const timeValue = (pick) => `${pick.querySelector(".hour").value}:${pick.querySe
 function syncAllDay() {
   const allDay = $("#ev-allday").checked;
   for (const id of ["#ev-start-time", "#ev-end-time"]) $(id).hidden = allDay;
+  syncReminders();
+}
+
+// ---- お知らせ ----
+
+const checkedReminders = () => [...document.querySelectorAll("#ev-reminders input:checked:not(:disabled)")].map((box) => box.value);
+
+function renderReminderChecks(selected) {
+  $("#ev-reminders").replaceChildren(...REMINDERS.map(([code, label]) =>
+    el("label", { className: "member-check c-orange" },
+      el("input", { type: "checkbox", value: code, checked: selected.includes(code) }),
+      el("span", { textContent: label }))));
+}
+
+// 終日の予定に「何分前」はなく、朝 8 時までに始まる予定に「当日の朝 8 時」はない
+function syncReminders() {
+  const allDay = $("#ev-allday").checked;
+  const early = !allDay && timeValue($("#ev-start-time")) <= "08:00";
+  for (const box of document.querySelectorAll("#ev-reminders input")) {
+    box.disabled = box.value === "morning" ? early : allDay && box.value !== "eve";
+    box.parentElement.hidden = box.disabled;
+  }
+}
+
+async function showReminderHint() {
+  const sub = pushSupported && Notification.permission === "granted" ? await currentSubscription().catch(() => null) : null;
+  $("#ev-reminder-off").hidden = Boolean(sub);
 }
 
 function openEventDialog(ev, day = selectedDay) {
@@ -1332,7 +1668,10 @@ function openEventDialog(ev, day = selectedDay) {
   updateLinkOpen();
   $("#ev-note").value = ev?.note ?? "";
   // 場所・URL・メモは、入っているときだけ最初から出す。空ならボタンを押したときに出す
-  for (const name of OPTIONAL_FIELDS) showOptionalField(name, Boolean(fieldInput(name).value.trim()));
+  renderReminderChecks(ev?.reminders ?? []);
+  for (const name of OPTIONAL_FIELDS) {
+    showOptionalField(name, name === "reminder" ? checkedReminders().length > 0 : Boolean(fieldInput(name).value.trim()));
+  }
   $("#ev-recurring").hidden = !ev?.recurring;
   // 繰り返し予定の 1 回分は、繰り返しを変えられない
   $("#ev-repeat-field").hidden = Boolean(ev?.recurring);
@@ -1398,7 +1737,10 @@ $("#ev-start-date").addEventListener("change", () => {
   shiftEnd();
   renderRepeatOptions();
 });
-$("#ev-start-time").addEventListener("change", shiftEnd);
+$("#ev-start-time").addEventListener("change", () => {
+  shiftEnd();
+  syncReminders();
+});
 
 // ---- 繰り返し ----
 
@@ -1445,6 +1787,7 @@ $("#event-form").addEventListener("submit", async (e) => {
     location: $("#ev-location").value,
     link: $("#ev-link").value.trim(),
     note: $("#ev-note").value,
+    reminders: checkedReminders(),
   };
   if (allDay ? body.end < body.start : body.end <= body.start) {
     $("#ev-error").textContent = "終了は開始より後にしてください";
@@ -1585,11 +1928,12 @@ $("#event-dialog").addEventListener("close", () => {
 
 // ---- 場所・URL・メモ（必要なときだけ出す） ----
 
-const OPTIONAL_FIELDS = ["place", "link", "note"];
-const fieldInput = (name) => $({ place: "#ev-location", link: "#ev-link", note: "#ev-note" }[name]);
+const OPTIONAL_FIELDS = ["place", "link", "note", "reminder"];
+const fieldInput = (name) => $({ place: "#ev-location", link: "#ev-link", note: "#ev-note", reminder: "#ev-reminders input:not(:disabled)" }[name]);
 
 function showOptionalField(name, shown) {
   $(`#ev-${name}-field`).hidden = !shown;
+  if (name === "reminder" && shown) showReminderHint();
   $(`#ev-more [data-field="${name}"]`).hidden = shown;
   $("#ev-more").hidden = OPTIONAL_FIELDS.every((n) => !$(`#ev-${n}-field`).hidden);
 }
@@ -1684,16 +2028,21 @@ let pendingFiles = []; // まだ保存していない新しい予定に付ける
 const photosForEvent = (eventId) => photos.filter((p) => p.eventId === eventId);
 const photoCountOnDay = (dayEvents) => dayEvents.reduce((n, ev) => n + photosForEvent(ev.id).length, 0);
 
-async function loadPhotos(request = eventsRequest) {
+let photosRequest = 0;
+
+// 月の表示・一覧・開いている予定の写真をまとめて読む
+async function loadPhotos() {
+  const request = ++photosRequest;
   if (!state.google.photos) {
     photos = [];
     return;
   }
+  const shown = [...events, ...agendaEvents, viewingEvent, editingEvent].filter(Boolean);
   const list = await api("/photos/query", {
     method: "POST",
-    body: JSON.stringify({ eventIds: events.map((ev) => ev.id) }),
+    body: JSON.stringify({ eventIds: [...new Set(shown.map((ev) => ev.id))] }),
   });
-  if (request === eventsRequest) photos = list;
+  if (request === photosRequest) photos = list;
 }
 
 async function refreshPhotos() {
@@ -1704,6 +2053,7 @@ async function refreshPhotos() {
   }
   renderCalendar();
   if ($("#event-dialog").open) renderEventPhotos();
+  refreshEventView();
 }
 
 // 大きな写真は縮めて JPEG にする（通信量と Google の容量を節約する）。動画はそのまま
@@ -2196,13 +2546,19 @@ if ("serviceWorker" in navigator) {
   // アプリを開いたまま通知をタップしたら、履歴を見せる
   navigator.serviceWorker.addEventListener("message", (e) => {
     if (e.data?.type !== "open" || !state.me) return;
-    const target = new URL(e.data.url, location.origin).searchParams.get("view");
+    const params = new URL(e.data.url, location.origin).searchParams;
+    const target = params.get("view");
     if (!VIEWS.includes(target)) return;
+    // 入力の途中なら、内容が消えないようそのままにする
+    if ($("#event-dialog").open) return;
     $("#settings").close();
+    $("#event-view").close();
     view = target;
     localStorage.setItem("view", view);
     $("#history-view").hidden = true; // 開き直して最新を取る
     renderView();
+    const linked = eventFromUrl(params);
+    if (linked) openLinkedEvent(linked);
   });
 }
 
@@ -2234,7 +2590,7 @@ async function renderPush() {
     const sub = await currentSubscription();
     const on = Boolean(sub) && Notification.permission === "granted";
     status.textContent = on
-      ? "この端末で通知を受け取ります。ほかのメンバーが予定を追加・変更・削除したときに届きます。"
+      ? "この端末で通知を受け取ります。ほかのメンバーが予定を追加・変更・削除したときと、予定に付けた「お知らせ」の時刻に届きます。"
       : "この端末では通知を受け取っていません。";
     $("#push-on").hidden = on;
     $("#push-off").hidden = !on;

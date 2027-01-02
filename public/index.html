@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>2人の予定</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/icon-192.png">
@@ -75,7 +75,19 @@
         </div>
         <button id="cal-next" type="button" aria-label="次の月">›</button>
         <button id="cal-today" type="button">今日</button>
+        <h2 id="agenda-title" class="agenda-title">これからの予定</h2>
         <div class="cal-tools">
+          <button id="toggle-agenda" type="button" class="icon-button"></button>
+          <div class="filter-wrap">
+            <button id="open-filter" type="button" class="icon-button" aria-haspopup="dialog" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7 8.5V20l-4-2v-4.5z"/></svg>
+            </button>
+            <div id="filter-panel" class="filter-panel" role="dialog" aria-label="絞り込み" hidden>
+              <label>誰の予定<select id="cal-filter"></select></label>
+              <label id="cal-cat-field">分類<select id="cal-cat-filter"></select></label>
+              <button id="filter-clear" type="button">絞り込みをやめる</button>
+            </div>
+          </div>
           <button id="open-search" type="button" class="icon-button" aria-label="検索" aria-expanded="false" title="検索">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
         </button>
@@ -83,10 +95,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>
         </a>
         </div>
-        <div class="cal-filters">
-          <select id="cal-filter" aria-label="誰の予定"></select>
-          <select id="cal-cat-filter" aria-label="分類"></select>
-        </div>
+      </div>
+
+      <div id="agenda" class="agenda" hidden>
+        <ul id="agenda-list" class="agenda-list"></ul>
+        <p id="agenda-status" class="note" role="status"></p>
+        <button id="agenda-more" type="button" hidden>さらに先を見る</button>
       </div>
 
       <div class="cal-grid-wrap">
@@ -108,6 +122,10 @@
         <ul id="day-items" class="day-items"></ul>
         </div>
       </section>
+
+      <button id="fab" type="button" class="fab" aria-label="予定を追加" title="予定を追加">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      </button>
     </section>
 
     <section id="history-view" hidden>
@@ -178,6 +196,19 @@
     </div>
   </dialog>
 
+  <!-- 予定をタップしたときの、見るだけの画面 -->
+  <dialog id="event-view">
+    <form method="dialog" class="dialog-head">
+      <button id="view-edit" type="button" class="view-edit">編集</button>
+      <button aria-label="閉じる">×</button>
+    </form>
+    <div id="view-body" class="view-body"></div>
+    <div id="view-map" class="map-preview" hidden>
+      <iframe id="view-map-frame" title="地図" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    </div>
+    <div id="view-photos" class="photo-section" hidden></div>
+  </dialog>
+
   <dialog id="event-dialog">
     <form method="dialog" class="dialog-head">
       <h2 id="event-dialog-title">予定</h2>
@@ -214,6 +245,7 @@
         <button type="button" data-field="place">＋ 場所</button>
         <button type="button" data-field="link">＋ URL</button>
         <button type="button" data-field="note">＋ メモ</button>
+        <button type="button" data-field="reminder">＋ お知らせ</button>
       </div>
       <div id="ev-place-field" class="place-field" hidden>
         <div class="place-input">
@@ -233,6 +265,11 @@
       <div id="ev-note-field" class="note-field" hidden>
         <textarea id="ev-note" placeholder="メモ" maxlength="4000" rows="3"></textarea>
       </div>
+      <fieldset id="ev-reminder-field" class="member-field" hidden>
+        <legend>お知らせ（複数選べます）</legend>
+        <div id="ev-reminders" class="member-checks reminder-checks"></div>
+        <p class="note">「誰の予定」で選んだ人のうち、通知をオンにしている端末に届きます。<span id="ev-reminder-off" hidden>この端末は通知がオフです。「設定」の「通知」からオンにできます。</span></p>
+      </fieldset>
       <div id="ev-photos-section" class="photo-section" hidden></div>
       <p id="ev-recurring" class="note" hidden>繰り返し予定のうち、この回だけを変更・削除します。</p>
       <p id="ev-error" class="error" role="alert"></p>
@@ -309,7 +346,7 @@
         <input id="category-name" type="text" placeholder="分類名（例: 仕事）" maxlength="20" required>
         <button type="submit">追加</button>
       </form>
-      <p class="note">分類は全員共通です。1 人の予定に「仕事」などの分類を付けると、その人ごとに決めた色で表示されます。分類のない予定は「予定」として、その人の色で表示されます。カレンダー右上で「誰」と「分類」を組み合わせて絞り込めます。</p>
+      <p class="note">分類は全員共通です。1 人の予定に「仕事」などの分類を付けると、その人ごとに決めた色で表示されます。分類のない予定は「予定」として、その人の色で表示されます。カレンダー右上の絞り込みボタンで「誰」と「分類」を組み合わせて絞り込めます。</p>
     </section>
 
     <section>

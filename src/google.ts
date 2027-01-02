@@ -33,6 +33,8 @@ const MEMBER_KEY = "tasklistMember";
 const LINK_KEY = "tasklistLink";
 // 予定の分類 ID を書き込むキー
 const CATEGORY_KEY = "tasklistCategory";
+// 予定の前のお知らせ（reminders.ts の REMINDER_CODES をカンマ区切り）を書き込むキー
+const REMINDER_KEY = "tasklistReminder";
 // 毎年の繰り返し予定の印。一覧（singleEvents）の 1 回分には繰り返しの規則が来ないので、
 // 親の予定に書いておき、1 回分にも引き継がれるようにする
 const YEARLY_KEY = "tasklistYearly";
@@ -69,6 +71,7 @@ type Attachment = { fileUrl: string; fileId?: string; title?: string; mimeType?:
 type GoogleEvent = {
   id: string;
   status?: string;
+  updated?: string;
   summary?: string;
   description?: string;
   location?: string;
@@ -99,12 +102,18 @@ const localFormat = new Intl.DateTimeFormat("sv-SE", {
 });
 const toLocal = (iso: string) => localFormat.format(new Date(iso)).replace(" ", "T");
 
-// TIME_ZONE の 0 時を表す RFC3339 文字列（timeMin / timeMax 用）
-function zonedMidnight(date: string): string {
-  const guess = new Date(`${date}T00:00:00Z`);
-  const shown = new Date(`${toLocal(guess.toISOString())}:00Z`);
-  return new Date(guess.getTime() - (shown.getTime() - guess.getTime())).toISOString();
+// TIME_ZONE の "YYYY-MM-DDTHH:MM" を時刻（ミリ秒）にする
+export function zonedMs(local: string): number {
+  const guess = Date.parse(`${local}:00Z`);
+  const shown = Date.parse(`${toLocal(new Date(guess).toISOString())}:00Z`);
+  return guess - (shown - guess);
 }
+
+// 時刻（ミリ秒）の TIME_ZONE での日付
+export const zonedDate = (ms: number) => toLocal(new Date(ms).toISOString()).slice(0, 10);
+
+// TIME_ZONE の 0 時を表す RFC3339 文字列（timeMin / timeMax 用）
+const zonedMidnight = (date: string) => new Date(zonedMs(`${date}T00:00`)).toISOString();
 
 export class GoogleCalendar {
   private accessToken: { value: string; expiresAt: number } | null = null;
@@ -421,11 +430,23 @@ export class GoogleCalendar {
       recurring: Boolean(g.recurringEventId),
       yearly: g.extendedProperties?.private?.[YEARLY_KEY] === "1" || isYearly(g.recurrence ?? []),
       url: g.htmlLink ?? null,
+      reminders: (g.extendedProperties?.private?.[REMINDER_KEY] ?? "").split(",").filter(Boolean),
     };
   }
 
   // from〜to（どちらも含む、YYYY-MM-DD）にかかる予定
   async events(from: string, to: string): Promise<CalendarEvent[]> {
+    return (await this.listEvents(from, to)).map((g) => this.toEvent(g));
+  }
+
+  // 今日から days 日先までの予定と、最後に変更された時刻（お知らせ用）
+  async upcoming(now: number, days: number): Promise<{ event: CalendarEvent; updated: number }[]> {
+    const from = zonedDate(now);
+    return (await this.listEvents(from, addDays(from, days)))
+      .map((g) => ({ event: this.toEvent(g), updated: g.updated ? Date.parse(g.updated) : 0 }));
+  }
+
+  private async listEvents(from: string, to: string): Promise<GoogleEvent[]> {
     const items: GoogleEvent[] = [];
     let pageToken: string | undefined;
     do {
@@ -444,7 +465,7 @@ export class GoogleCalendar {
       items.push(...(page.items ?? []));
       pageToken = page.nextPageToken;
     } while (pageToken);
-    return items.filter((g) => g.status !== "cancelled" && g.start).map((g) => this.toEvent(g));
+    return items.filter((g) => g.status !== "cancelled" && g.start);
   }
 
   // 文字で予定を探す（過去 5 年〜先 3 年。多すぎるときは件数を絞る）
@@ -502,6 +523,9 @@ export class GoogleCalendar {
     }
     if (input.category) g.extendedProperties.private![CATEGORY_KEY] = input.category;
     else delete g.extendedProperties.private![CATEGORY_KEY];
+    // お知らせも指定したときだけ書き換える
+    if (input.reminders?.length) g.extendedProperties.private![REMINDER_KEY] = input.reminders.join(",");
+    else if (input.reminders) delete g.extendedProperties.private![REMINDER_KEY];
     // 1 人の予定はその人（分類があれば分類）の色、複数人の予定は Google の既定色
     if (memberColor) g.colorId = GOOGLE_COLOR_ID[memberColor];
     else delete g.colorId;

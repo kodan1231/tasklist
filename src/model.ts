@@ -40,6 +40,7 @@ export interface CalendarEvent {
   link: string; // 登録した URL（予約ページなど）。なければ空
   category: string; // 分類 ID（1 人の予定だけ。なければ空＝「予定」）
   url: string | null; // Google カレンダーで開く URL
+  reminders: string[]; // 予定の前のお知らせ（reminders.ts の REMINDER_CODES）
 }
 
 export interface Photo {
@@ -65,6 +66,7 @@ export interface EventInput {
   members: string[]; // 1 人以上のメンバーのユーザー名
   category: string; // 分類 ID（なければ空）
   recurrence?: string[]; // 繰り返し（RRULE / EXDATE の行）。指定したときだけ設定する
+  reminders?: string[]; // 予定の前のお知らせ。指定したときだけ設定する（空の配列で消す）
 }
 
 // 全員共通の予定の分類（例:「仕事」）。分類のない予定は「予定」。
